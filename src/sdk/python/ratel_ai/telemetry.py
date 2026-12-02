@@ -588,6 +588,29 @@ def _resolve_capture_override(
     return None
 
 
+def _with_sdk_user_agent(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Put the SDK product token in front of the User-Agent of the OTel exporter.
+
+    The exporter lets a caller header replace its own ``OTel-OTLP-Exporter-Python/<v>``, so
+    the token of the exporter is kept after the SDK one (ADR 0014 of ratel-ai/ratel). A
+    User-Agent that the caller set wins.
+    """
+    resolved = dict(headers or {})
+    if any(name.lower() == "user-agent" for name in resolved):
+        return resolved
+    from importlib.metadata import PackageNotFoundError, version
+
+    from .platform.user_agent import sdk_user_agent
+
+    try:
+        otel = version("opentelemetry-exporter-otlp-proto-http")
+    except PackageNotFoundError:  # pragma: no cover - the exporter is the otlp extra
+        resolved["User-Agent"] = sdk_user_agent()
+    else:
+        resolved["User-Agent"] = f"{sdk_user_agent()} OTel-OTLP-Exporter-Python/{otel}"
+    return resolved
+
+
 class _TelemetryHandle:
     """Per-call shutdown behavior over the shutdown handle init() may reuse.
 
@@ -688,6 +711,8 @@ def configure_telemetry(
             "pip install 'ratel-ai[otlp]' — or register your own OpenTelemetry provider, "
             "since the SDK emits ratel.*/gen_ai.* telemetry to whichever providers are active."
         ) from exc
+
+    headers = _with_sdk_user_agent(headers)
 
     # High-level config defaults to the ratel.*/gen_ai.* signal filter, so unrelated
     # application spans are not shipped (privacy + cost); opt in to all spans explicitly.
