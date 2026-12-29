@@ -1176,6 +1176,24 @@ describe("ratel().adaptTo(adapter)", () => {
     }
   });
 
+  it("a register that fails only at embedding keeps its passthroughs beside its executables", async () => {
+    const a = ratel({
+      method: "semantic",
+      embedding: { url: "http://127.0.0.1:9/v1/embeddings", model: "test-model" },
+    }).adaptTo(referenceAdapter());
+    const provider: FakeTool = { description: "provider-run search", inputSchema: {} };
+    const batch = { provider_search: provider, write_file: exec("Write a file.") };
+
+    await expect(a.tools.register(batch)).rejects.toThrow();
+    expect(a.tools.has("write_file")).toBe(true);
+    expect(a.modelTools().provider_search).toBe(provider);
+
+    // The retry embeds again, and still loses neither tool while the endpoint is down.
+    await expect(a.tools.register(batch)).rejects.toThrow();
+    expect(a.tools.has("write_file")).toBe(true);
+    expect(a.modelTools().provider_search).toBe(provider);
+  });
+
   it("adapted get/search/invoke are catalog-only: a passthrough is known to has() but not to them", async () => {
     const a = ratel().adaptTo(referenceAdapter());
     const provider: FakeTool = { description: "provider-run search", inputSchema: {} };
