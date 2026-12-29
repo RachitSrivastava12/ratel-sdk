@@ -12,14 +12,67 @@ ratel push                                                       # send the imag
 ratel run --input '{"message":"Where is order 42?"}'            # run it on Ratel
 ```
 
+This CLI is `@ratel-ai/cli` from version 0.4.0. The versions 0.2.0 and lower (and `0.3.0-rc.1`,
+`0.3.0-rc.2`) are another tool, the MCP gateway CLI, with the same bin name `ratel`; they are
+deprecated and get no updates. The CLI needs Node.js 22 or later.
+
 You need Docker for `ratel push` and `ratel run --local`. You need a project key of Ratel for
-`ratel push` and `ratel run`.
+`ratel push` and `ratel run`: `ratel connect` writes one to `.env`.
 
 | Variable | Use |
 |---|---|
 | `RATEL_API_KEY` | A project key of Ratel (`ratel push`, `ratel run`) |
-| `RATEL_BASE_URL` | The API root of Ratel, with `/api/v1`. Default `https://app.ratel.sh/api/v1` |
+| `RATEL_BASE_URL` | The API root of your Ratel, with `/api/v1` (for example `http://localhost:3000/api/v1`). Required: no default (but for `ratel connect`) |
 | `RATEL_HEALTH_TIMEOUT_MS` | How long `ratel run --local` waits for `GET /ratel/health`. Default 30000 |
+
+## `ratel connect`
+
+```
+ratel connect [RC-XXXXXXXX | --code RC-XXXXXXXX] [--url ratel] [--env-file .env] [--no-browser]
+              [--json]
+```
+
+Gets a project key from Ratel and writes it to `.env`, without printing it.
+
+```sh
+npx @ratel-ai/cli connect --code RC-7K3M9QXZ   # a connect code from Ratel
+npx @ratel-ai/cli connect                      # approve this machine in the browser
+```
+
+1. With a connect code (`RC-` and 8 characters, from Ratel: it works once, for 15 minutes), it
+   claims the code at `POST /api/v1/connect/claim`. Without one, it asks for a device code at
+   `POST /api/v1/connect/device` (with the name to suggest for a new project: the `name` of
+   `package.json` without its scope, else the folder), opens the approval page of Ratel in the
+   browser and polls
+   `POST /api/v1/connect/device/token` at the interval Ratel gives until you approve, deny, or the
+   request expires. With `--no-browser`, in CI (`CI`), over SSH, or on Linux without a display, it
+   prints the address of the page and the code to enter there instead.
+2. It sets `RATEL_API_KEY` and `RATEL_BASE_URL` in `.env` (or `--env-file`): it replaces the
+   lines of those two names and keeps every other line. A new file gets mode `600`. It checks that
+   the file can be written before it claims the code.
+3. It adds the file to the `.gitignore` of its folder unless git ignores it already, and says so.
+4. It sends one test trace with the new key and prints its link in Ratel.
+5. When Ratel gives the project's onboarding, it prints `Continue: <link>`.
+
+The key is in no output: not stdout, stderr, `--json`, or an error. `--json` prints
+`{"project": {"id", "name"}, "traceUrl", "envFile", "addedToGitignore", "onboardingUrl"?}`; `traceUrl` is `null`
+(with `traceError`) when the test trace did not go, and the command still exits 0 because the key
+is in `.env`.
+
+It asks the Ratel of `--url` (its API root, or its origin), else of `RATEL_BASE_URL`, else
+`https://app.ratel.sh/api/v1`.
+
+| Exit | Error | When |
+|---|---|---|
+| 2 | `usage`, `invalid_code` | The code is malformed, or Ratel does not take it (400) |
+| 2 | `env_not_writable` | The env file cannot be written. Nothing was claimed |
+| 1 | `env_not_written` | Writing the env file failed after the claim. The code is spent |
+| 3 | `code_expired` | The code was used or is older than 15 minutes (410) |
+| 3 | `denied`, `device_expired` | The approval was denied, or expired |
+| 3 | `refused` | Ratel will not create a key for the project now (403). The code is not spent |
+| 3 | `rate_limited` | Too many requests (429) |
+| 3 | `connect_unavailable` | This Ratel has no connect API (404) |
+| 4 | `server_error`, `network_error` | Ratel failed or did not answer |
 
 ## `ratel.yaml`
 
@@ -52,8 +105,8 @@ ratel push [-f ratel.yaml] [--image ref] [--platform os/arch] [--no-wait] [--tim
 ```
 
 1. Reads and checks `ratel.yaml`, then checks Docker and `RATEL_API_KEY`.
-2. Builds the image with `docker build` (`--platform linux/amd64` by default), or takes `--image` or
-   `image.ref`.
+2. Builds the image `ratel-sandbox/<name>:latest` with `docker build` (`--platform linux/amd64` by
+   default), or takes `--image` or `image.ref`.
 3. Saves the image with `docker save` and gzip, and reads the git commit of the folder.
 4. Creates a version on Ratel with the parsed `ratel.yaml`, uploads the tarball and finalizes it.
 5. Waits until the version is `ready` or `failed` (default 900 s; `--no-wait` does not wait).
@@ -100,15 +153,39 @@ to `git`:
 - **Forks:** GitHub gives no secrets to a fork's workflow, so a fork's pull request cannot push. The workflow of `ratel init --ci` skips it.
 - **Outside Actions:** `--ci` anywhere else is a usage error, and nothing is built.
 
-## `ratel init --ci`
+## `ratel init`
 
 ```
-ratel init --ci [-f ratel.yaml] [--force] [--print-prompt] [--json]
+ratel init [folder | -f ratel.yaml] [--ci] [--force] [--print-prompt] [--json]
 ```
 
-Run it from the root of the repository. It writes `.github/workflows/ratel.yml` from
-[`templates/ratel.yml`](templates/ratel.yml), with the path of `-f` in `RATEL_CONFIG`. The workflow
-has two jobs:
+It reads the folder of an agent (default: the folder of `-f`, so `.`) and writes what is missing to
+run it on Ratel:
+
+| Agent                                         | Files                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------ |
+| eve                                           | `ratel.yaml`, a Dockerfile that runs `ratel-eve`, `ratel.fakes.json`, the eve channel if there is none |
+| Node.js with `serve()` of `@ratel-ai/sdk/serve` | `ratel.yaml`, a Dockerfile that runs the entry (or its `--outfile` bundle) |
+| Vercel AI SDK, Mastra, OpenAI Agents, LangGraph | `ratel.yaml`, a Dockerfile, and `ratel.serve.ts` to fill in: `serve(agent, { fakes })` of the framework's adapter |
+| Python, pydantic-ai                           | a command-mode `ratel.yaml`, a Dockerfile, and `agent.py` if there is none |
+
+It finds the tools (the files of eve's `agent/tools`, and `tool("name", ...)` calls), and they start
+`simulated`. It finds the names of the secrets in `.env.example`, in `process.env` and `os.environ`
+reads, and from the model SDKs in the dependencies. It never reads a value. It keeps each file that
+exists (a symlink counts) unless you pass `--force`, and it prints what to do next, ending with
+`ratel doctor`, `ratel push` and `ratel guide evals`. The adapters are listed in [`src/adapters`](../../adapters/README.md).
+
+With `RATEL_API_KEY` and `RATEL_BASE_URL` set, it also writes `.claude/skills/ratel-lift/SKILL.md`
+in the folder where it runs: the lift skill of the Ratel of `RATEL_BASE_URL`, the recipe a coding
+agent follows to lift the agent out of its app. Without either variable it asks Ratel nothing.
+Then, or from a Ratel that has no lift skill, it writes the other files and says why in the next
+steps.
+
+### `--ci`: the GitHub workflow
+
+`ratel init --ci` writes the same files, and `.github/workflows/ratel.yml` too. Run it from the
+root of the repository. The workflow comes from [`templates/ratel.yml`](templates/ratel.yml), with
+the path of `-f` (or of the folder's `ratel.yaml`) in `RATEL_CONFIG`. The workflow has two jobs:
 
 | Job | When | Command |
 |---|---|---|
@@ -122,8 +199,8 @@ Dependabot gets no secrets, so the `push` job skips it. The `evals` job is a CI 
 regression from the baseline fails it. It is separate from the before/after that Ratel runs on a
 pull request.
 
-- **An existing file:** the command does not replace `.github/workflows/ratel.yml` (also a symlink),
-  and does not write it next to an existing `.github/workflows/ratel.yaml`. Add `--force`.
+- **An existing file:** the command keeps `.github/workflows/ratel.yml` (also a symlink), and does
+  not write it next to an existing `.github/workflows/ratel.yaml`. Add `--force`.
 - **Outside the root:** in a git repository, run it from the root: GitHub reads only the root's
   `.github/workflows`. A `-f` outside the folder of the command is a usage error.
 - **Paths:** the path of `ratel.yaml` may hold letters, digits, spaces and `. _ / -` only. GitHub
@@ -132,6 +209,55 @@ pull request.
   folder of `-f`, and writes nothing. Give the text to a coding agent: it writes `ratel.yaml` and
   the Dockerfile, exposes the agent with `serve()`, adds the workflow and checks it with
   `ratel run --local`.
+- **No agent in the folder:** `--ci` still writes the workflow, and says that it wrote no
+  `ratel.yaml`. Without `--ci`, a folder with no agent is a usage error.
+
+## `ratel doctor`
+
+```bash
+ratel doctor [-f ratel.yaml] [--no-run] [--platform os/arch] [--json]
+```
+
+It finds before a push what Ratel would find after it. First it checks the
+files:
+
+| Check      | What it looks at                                                                               |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| ratel.yaml | the schema, with the line of a wrong field (exit 2)                                            |
+| Dockerfile | that it exists, or the `image.ref`                                                             |
+| port       | that `EXPOSE` matches `run.port`                                                               |
+| context    | that `COPY . .` does not send `.env` files (`.dockerignore`)                                   |
+| secrets    | that no secret is set by `ENV`/`ARG` in the Dockerfile, and which names this machine lacks. It never prints a value |
+| fakes      | which tools have no fake in `ratel.fakes.json` (the run check simulates every tool)            |
+| traces     | that the agent has a tracer, so runs link to a trace                                           |
+
+Then, unless `--no-run`, it runs the `run` check. It builds and starts the image with the secrets
+of `ratel.yaml` unset (even when this shell has them), and runs `input.example` with every tool
+simulated. It builds for `--platform`, by default `linux/amd64` like `ratel push`, so it checks
+the image that a push sends. It prints the reply. The check fails when:
+
+- the run fails, or takes longer than `run.timeoutSeconds`;
+- a tool call fails with `no_fake`, or runs `live`;
+- a tool of `ratel.yaml` is neither in the run's `declaredTools` nor called in the run (a
+  misspelled name, or a tool the eval entry never wraps).
+
+In the reply, an error or the logs (`--json`), the value of a declared secret shows as its name,
+e.g. `[ANTHROPIC_API_KEY]`. It exits 0 when nothing fails (warnings allowed), 1 on a failure, 2
+on a wrong `ratel.yaml` and 4 without Docker.
+
+## `ratel guide evals`
+
+```
+ratel guide evals [--json]
+```
+
+It prints the steps that set up evals for an agent (a dataset from its traces, scorers, a run, a
+baseline), as the Ratel of `RATEL_BASE_URL` serves them at `GET /api/v1/evals/setup-guide`: the
+same text as its MCP tool `evals_setup_guide`. It needs `RATEL_API_KEY`, a project key with the
+`evals:read` scope, and `RATEL_BASE_URL`: without either it stops with a usage error (exit 2)
+before any call. A Ratel without the guide (an older version, or evals off for the project)
+answers 404: the command says so, prints a link to these docs and exits 3. `ratel init` points at
+it in its last step.
 
 ## `ratel run --local`
 
@@ -253,7 +379,7 @@ exit code of one run.
 
 ## Try it with the test server
 
-`scripts/test-server.mjs` is a local server of the push, runs and evals API (not Ratel, not
+`scripts/test-server.mjs` is a local server of the push, runs and evals API and of the evals setup guide (not Ratel, not
 published). It checks each body against the protocol schemas and does real work on this machine:
 `docker load` of the uploaded tarball, the smoke check, the runs and the eval trials, each with
 `ratel run --local`. It has one eval, `cases`: the cases of the `cases.json` that it gets.

@@ -2,13 +2,13 @@
 name = "ratel-ai-core"
 version = "0.12.0-rc.7" # core-v* release unit (ADR-0008)
 edition.workspace = true
-license = "Apache-2.0"
+license = "MIT"
 repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 authors.workspace = true
 readme = "README.md"
-description = "Tool and skill retrieval for AI agents — selectable BM25, dense (semantic), or hybrid search over catalogs. Core of the Ratel context engineering platform."
+description = "Tool and skill retrieval for AI agents — selectable BM25, dense (semantic), or hybrid search over catalogs. Core of the Ratel SDKs. Ratel is the continuous improvement platform for AI agents."
 keywords = ["mcp", "ai-agents", "tool-calling", "embeddings", "retrieval"]
 categories = ["text-processing", "algorithms"]
 

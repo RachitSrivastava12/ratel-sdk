@@ -1,7 +1,12 @@
+import { hostname } from "node:os";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
+import { openBrowser } from "./browser.js";
+import { connect, connectReport, DEFAULT_CONNECT_URL } from "./connect.js";
 import type { Docker } from "./docker.js";
+import { doctor, doctorReport } from "./doctor.js";
 import { type CliError, EXIT, toCliError, UsageError } from "./errors.js";
 import { evalCommand } from "./eval/command.js";
+import { guide, guideExit, guideReport, liftSkill } from "./guide.js";
 import { init, initReport } from "./init.js";
 import { push, pushExit, pushReport } from "./push.js";
 import { failureReport, localExit, remoteExit, runLocal, runRemote, runReport } from "./run.js";
@@ -15,16 +20,24 @@ export interface MainIo {
   sleep: (ms: number) => Promise<void>;
   /** The folder of the command. Default: the folder of the process. */
   cwd?: string;
+  /** Open an address in a browser (`ratel connect`); `false` when none could open. */
+  openBrowser?: (url: string) => Promise<boolean>;
+  /** The name of this machine, sent with `ratel connect`. Default: the host name. */
+  hostname?: string;
 }
 
 export const USAGE = `Usage:
+  ratel connect [RC-XXXXXXXX | --code RC-XXXXXXXX] [--url ratel] [--env-file .env] [--no-browser]
+                [--json]
+  ratel doctor [-f ratel.yaml] [--no-run] [--platform os/arch] [--json]
+  ratel guide evals [--json]
   ratel push [-f ratel.yaml] [--image ref] [--platform os/arch] [--no-wait] [--timeout seconds]
              [--ci] [--json]
   ratel run --local [-f ratel.yaml] [--image ref] [--input json|@file] [--param name=value]...
                     [--tool name=mode]... [--fixtures @file] [--json]
   ratel run [-f ratel.yaml] [--version id] [--input json|@file] [--param name=value]...
             [--tool name=mode]... [--json]
-  ratel init --ci [-f ratel.yaml] [--force] [--print-prompt] [--json]
+  ratel init [folder | -f ratel.yaml] [--ci] [--force] [--print-prompt] [--json]
   ratel eval run --help
   ratel eval baseline pin <experiment-id> [--json]
 
@@ -33,14 +46,26 @@ ratel.yaml holds the configuration of the agent (protocol/sandbox/v1).
 
 Environment:
   RATEL_API_KEY   a project key of Ratel (push, run without --local)
-  RATEL_BASE_URL  the API root of Ratel, with /api/v1 (default https://app.ratel.sh/api/v1)
+  RATEL_BASE_URL  the API root of your Ratel, with /api/v1 (required, but for connect)
+
+connect gets a project key from Ratel and writes RATEL_API_KEY and RATEL_BASE_URL to .env (or
+--env-file), keeping its other lines, and adds the file to .gitignore. With a connect code from
+Ratel it claims the code; without one it opens Ratel in the browser (or, with --no-browser, in
+CI or over SSH, prints an address and a code) and waits for the approval. It then sends a test
+trace and prints its link, and the link to the project's onboarding when Ratel gives one. It never
+prints the key. It asks the Ratel of --url, else of RATEL_BASE_URL, else ${DEFAULT_CONNECT_URL}.
 
 --ci, in a GitHub Actions job, also sends the repository, the branch, the pull request, the base
 commit and the diff, so Ratel runs the evals the change touches.
 
-init --ci writes .github/workflows/ratel.yml for the ratel.yaml of -f (from the root of the
-repository). It does not replace a file without --force. --print-prompt prints the setup prompt
-for a coding agent in place of the workflow.
+init reads the agent in the folder (default: the folder of -f) and writes its ratel.yaml, its
+Dockerfile and its entry. --ci also writes .github/workflows/ratel.yml (run it from the root of the
+repository). It keeps each file that exists, unless --force. --print-prompt prints the setup prompt
+for a coding agent and writes nothing. doctor checks them and, unless --no-run, builds the image
+for --platform (as push does), starts it with the secrets of ratel.yaml unset and runs
+input.example with every tool simulated: a no_fake call, a live call or a tool that is neither
+declared nor called fails. It prints secret names only, never a value. guide evals prints the
+steps that set up evals for an agent, as the Ratel of RATEL_BASE_URL serves them.
 
 Exit codes: 0 ok, 1 the agent failed, 2 usage or ratel.yaml, 3 Ratel refused, 4 Docker or Ratel unavailable.
 `;
@@ -61,6 +86,11 @@ const OPTIONS = {
   version: { type: "string" },
   force: { type: "boolean" },
   "print-prompt": { type: "boolean" },
+  "no-run": { type: "boolean" },
+  code: { type: "string" },
+  url: { type: "string" },
+  "env-file": { type: "string", default: ".env" },
+  "no-browser": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } satisfies ParseArgsOptionsConfig;
 
@@ -84,7 +114,11 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     return values.help ? EXIT.ok : EXIT.usage;
   }
   const [command, ...rest] = positionals;
-  if (rest.length > 0) return usage(io, `Unexpected argument: ${rest[0]}`);
+  const takes = command === "init" || command === "guide" || command === "connect" ? 1 : 0;
+  if (rest.length > takes) return usage(io, `Unexpected argument: ${rest[takes]}`);
+  if (command === "init" && rest.length === 1 && argv.some(isFileFlag)) {
+    return usage(io, "Give the folder of the agent or -f, not both.");
+  }
   const commandIo = {
     env: io.env,
     docker: io.docker,
@@ -93,16 +127,55 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   };
 
   try {
+    if (command === "connect") {
+      if (rest.length === 1 && values.code !== undefined)
+        throw new UsageError("Give the connect code once: as an argument or with --code.");
+      const cwd = io.cwd ?? process.cwd();
+      const code = rest[0] ?? values.code;
+      const result = await connect(
+        {
+          ...(code === undefined ? {} : { code }),
+          ...(values.url === undefined ? {} : { url: values.url }),
+          envFile: values["env-file"],
+          browser: values["no-browser"] !== true,
+        },
+        {
+          env: io.env,
+          cwd,
+          hostname: io.hostname ?? hostname(),
+          sleep: io.sleep,
+          progress: (text) => io.stderr(text),
+          openBrowser: io.openBrowser ?? ((url) => openBrowser(url, io.env)),
+        },
+      );
+      io.stdout(values.json ? `${JSON.stringify(result)}\n` : connectReport(result, cwd));
+      return EXIT.ok;
+    }
     if (command === "init") {
       const result = init({
+        ...(rest[0] === undefined ? {} : { dir: rest[0] }),
         ci: values.ci === true,
         file: values.file,
         force: values.force === true,
         printPrompt: values["print-prompt"] === true,
         cwd: io.cwd ?? process.cwd(),
+        ...(values["print-prompt"] === true ? {} : { liftSkill: await liftSkill(io.env) }),
       });
       io.stdout(values.json ? `${JSON.stringify(result)}\n` : initReport(result));
       return EXIT.ok;
+    }
+    if (command === "doctor") {
+      const result = await doctor(
+        { file: values.file, run: !values["no-run"], platform: values.platform },
+        commandIo,
+      );
+      io.stdout(values.json ? `${JSON.stringify(result)}\n` : doctorReport(result));
+      return result.exit;
+    }
+    if (command === "guide") {
+      const result = await guide(rest[0], io.env);
+      io.stdout(values.json ? `${JSON.stringify(result)}\n` : guideReport(result));
+      return guideExit(result);
     }
     if (command === "push") {
       const timeout = values.timeout === undefined ? 900 : Number(values.timeout);
@@ -165,4 +238,8 @@ function fail(io: MainIo, error: CliError, json: boolean): number {
 function usage(io: MainIo, problem: string): number {
   io.stderr(`ratel: ${problem}\n\n${USAGE}`);
   return EXIT.usage;
+}
+
+function isFileFlag(arg: string): boolean {
+  return arg === "-f" || arg === "--file" || arg.startsWith("--file=") || /^-f./.test(arg);
 }

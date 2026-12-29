@@ -1,11 +1,11 @@
 <div align="center">
   <h1>@ratel-ai/sdk</h1>
-  <p>The Ratel Platform SDK for TypeScript and Node.js agents: context engineering at runtime, plus sync and self-improvement through the platform.</p>
+  <p>The Ratel Platform SDK for TypeScript and Node.js agents: context engineering at runtime, plus sync and continuous improvement through the platform.</p>
 
   <p>
     <a href="https://docs.ratel.sh">Docs</a> •
     <a href="https://github.com/ratel-ai/ratel-sdk">GitHub</a> •
-    <a href="https://discord.gg/75vAPdjYqT">Discord</a>
+    <a href="https://app.slack.com/t/ratelclub/join/Wn5w68JcbVc">Slack</a>
   </p>
 
   <p>
@@ -620,17 +620,18 @@ Message and tool content is off by default; opt in with the `OTEL_INSTRUMENTATIO
 `@ratel-ai/sdk` is the SDK of the Ratel Platform. It manages the context of an agent at runtime,
 in process. It also connects the agent to the platform: the platform receives the runtime events
 and the catalog snapshots, syncs the definitions and the intent graph back, and drafts
-improvements for review. The platform is `https://app.ratel.sh` by default, or your own
-self-hosted platform (see [Self-hosted platform](#self-hosted-platform)).
+improvements for review. The SDK has no default platform address: set `RATEL_BASE_URL` (or
+`platform.baseUrl`) to the API root of your platform, your own self-hosted install (see
+[Self-hosted platform](#self-hosted-platform)) or a hosted one.
 
-One option turns on the Ratel Platform for a runtime: `ratel({ platform })`. With `RATEL_API_KEY` set,
-`platform: true` is enough. The runtime then publishes its runtime events and its catalog
+One option turns on the Ratel Platform for a runtime: `ratel({ platform })`. With `RATEL_API_KEY` and
+`RATEL_BASE_URL` set (for example `RATEL_BASE_URL=http://localhost:3000/api/v1`), `platform: true` is enough. The runtime then publishes its runtime events and its catalog
 snapshots, and `r.platform` reaches the Platform API with the same key:
 
 ```ts
 import { ratel } from "@ratel-ai/sdk";
 
-const r = ratel({ platform: true }); // reads RATEL_API_KEY (and RATEL_BASE_URL)
+const r = ratel({ platform: true }); // reads RATEL_API_KEY and RATEL_BASE_URL
 
 await r.tools.register(deployTool, rollbackTool);
 await r.turn(async () => {
@@ -648,7 +649,8 @@ await r.platform.close(); // at shutdown
 
 Without `platform`, `ratel()` runs no Platform code and sends no request, and `r.platform` is `undefined`.
 With `platform` and no API key, `ratel()` throws a `PlatformError` (code `config`) that names
-`RATEL_API_KEY`. Delivery is fail-open: a Platform failure never fails a search or an invoke. A
+`RATEL_API_KEY`. With no `baseUrl` and no `RATEL_BASE_URL`, it throws a `PlatformError` (code
+`config`) that names `RATEL_BASE_URL`, and sends nothing. Delivery is fail-open: a Platform failure never fails a search or an invoke. A
 runnable version is [`examples/platform/src/quickstart.ts`](../../../examples/platform/src/quickstart.ts).
 
 Pass an object to set the key and the URL in code, or to turn on more features:
@@ -657,7 +659,7 @@ Pass an object to set the key and the URL in code, or to turn on more features:
 const r = ratel({
   platform: {
     apiKey: "rtl_…",
-    baseUrl: "https://app.ratel.sh/api/v1",
+    baseUrl: "http://localhost:3000/api/v1", // the API root of your Ratel; wins over RATEL_BASE_URL
     events: { warnOnFailure: false }, // on by default; false turns it off
     definitions: true, // Platform owns the Retrieval descriptions
     intentGraph: true, // sync the intent graph and rank with it
@@ -668,24 +670,89 @@ await r.platform.ready(); // the first definitions pull and intent graph load en
 ```
 
 `r.platform` has `skills`, `suggestions`, `intents`, `jobs` and `runtimeCatalog` (the management
-clients), `toolPicker`, and the lifecycle methods `status()`, `verify()`, `ready()`, `flush()`,
+clients), `toolPicker`, `experimentalAgentConfig` (see [Prompts and models](#prompts-and-models-experimental)),
+and the lifecycle methods `status()`, `verify()`, `ready()`, `flush()`,
 `close()` and `refreshDefinitions()`. Every adapted view has the same handle:
 `r.adaptTo(adapter).platform === r.platform`. Do not set `method` or `retrieveFn` with `toolPicker`:
 `ratel()` throws.
 
+### Prompts and models (experimental)
+
+A project keeps the **prompts** of its agent (system prompt text with `{{name}}` variables) and its
+**models** (provider, model id and settings) in the Catalog of the Ratel Platform. People edit and
+publish them in the console. `platform.experimentalAgentConfig` makes the agent read the published
+ones: one fetch at start, then a conditional GET (`If-None-Match`) every 5 minutes. Each read is
+synchronous and sends no request. Your code always passes a fallback, so the agent works when the
+platform is unreachable or the item is not published:
+
+```ts
+import { ratel } from "@ratel-ai/sdk";
+import { anthropic } from "@ai-sdk/anthropic";
+
+const r = ratel({ platform: { experimentalAgentConfig: true } }); // or { pollIntervalMs }
+await r.platform.ready(); // the first fetch ended, with success or not
+const { prompts, models } = r.platform.experimentalAgentConfig;
+
+// On each request:
+const prompt = prompts.get("support-agent", {
+  variables: { company: "Acme" },
+  fallback: "You are the support agent for {{company}}.",
+});
+const model = models.get("support-agent", {
+  fallback: { provider: "anthropic", model: "claude-opus-5-5", settings: { temperature: 0.2 } },
+});
+// prompt: { name, text, variables, missing, version, source: "platform" | "fallback" }
+// model:  { name, provider, model, settings, version, source }
+// A model item never holds a key: build the client with your own key.
+const llm = anthropic(model.model);
+```
+
+- `prompts.get(name, { variables, fallback })` renders the published prompt, else `fallback`, by
+  one rule: each `{{name}}` (spaces inside the braces are allowed; a name is a letter or `_`, then
+  letters, digits or `_`) that has a value is replaced by the value as it is. A value is never
+  read as a template again, and `$&` stays literal. A variable without a value stays as written
+  and is listed in `missing`; extra values are ignored. `version` is the published version, or
+  `null` for the fallback.
+- `models.get(name, { fallback })` returns the published model, else the fallback
+  `{ provider, model, settings? }`. The published settings are used as a whole, never merged with
+  the fallback's.
+- With no published copy and no `fallback`, `get` throws `AgentConfigNotFoundError` (`kind`,
+  `itemName`; from `@ratel-ai/sdk/platform`).
+- Each `prompts.get` records a `ratel.prompt.read` span with `ratel.prompt.name`,
+  `ratel.prompt.version` (the published version as a string; absent for a fallback) and
+  `ratel.prompt.source` (`platform` or `fallback`). The span is a child of the active span, so
+  Ratel knows which prompt version each run used: read the prompt inside the run. The span never
+  holds the prompt text or the variables, and the SDK never changes the active span.
+- `prompts.list()` and `models.list()` give the published items (empty until the first fetch
+  succeeds). `status` is `pending`, `ok`, `error`, `disabled`, `off` or `closed`; `configVersion`
+  names the copy in use. `refresh()` fetches now and resolves `true` when the copy changed.
+- A failed fetch (network, 401, 403, 5xx, or a body the SDK cannot read) keeps the last good copy
+  and retries after 15 s, then 30 s, and so on up to the poll interval. `onError` receives the
+  first `PlatformError` of each run of failures (default: one `console.warn`). A `404` means the
+  feature is off for the project: the SDK drops its copy, serves the fallbacks and keeps checking.
+  Nothing throws from the poll.
+- Without `experimentalAgentConfig`, `r.platform.experimentalAgentConfig` still exists: it sends
+  no request and serves the fallbacks (`status: "off"`).
+- `r.platform.close()` stops the timer. The wire contract is
+  [`protocol/agent-config/v1`](../../../protocol/agent-config/v1/README.md).
+
+This API may change without a major-version bump.
+
 ### Platform settings
 
 Each Platform feature resolves its key and URL in one place (`resolvePlatformConfig` of
-`@ratel-ai/sdk/platform`): the option, then the env variable, then the default.
+`@ratel-ai/sdk/platform`): the option, then the env variable, then the default. The address has
+no default.
 
 | Option | Env variable | Default |
 | --- | --- | --- |
 | `platform.apiKey` | `RATEL_API_KEY` | none: required |
-| `platform.baseUrl` | `RATEL_BASE_URL` | `https://app.ratel.sh/api/v1` |
+| `platform.baseUrl` | `RATEL_BASE_URL` | none: required (`PlatformError`, code `config`) |
 | `platform.events` | `RATEL_PLATFORM_EVENTS=off` turns runtime events off (deprecated: `RATEL_CLOUD_EVENTS`) | on |
 | `platform.definitions` | — | off |
 | `platform.intentGraph` | `RATEL_PLATFORM_INTENT_GRAPH=off` turns it off (deprecated: `RATEL_CLOUD_INTENT_GRAPH`) | off |
 | `platform.toolPicker` | — | off (`true` means `"precise"`) |
+| `platform.experimentalAgentConfig` | — | off (`pollIntervalMs` default 300000, minimum 15000) |
 | `platform.sourceId` | — | the runtime's event source id |
 | `platform.timeoutMs` | — | the default of each feature (30 s for most requests) |
 | `endpoint` of `RatelSpanProcessor` | `RATEL_OTLP_ENDPOINT` | `${baseUrl}/traces` |
@@ -699,9 +766,9 @@ provider see it too.
 The Python SDK has three OTLP differences. Python sends the commit only on the `init()` path, on
 its resource: a host that adds `ratel_span_processor()` to its own provider sets
 `vcs.ref.head.revision` on its own Resource. With a custom traces URL and no logs setting, Python sends
-logs to the `/v1/logs` sibling of that URL, but TypeScript sends them to `${baseUrl}/logs`. With no
-API key, no base URL and no endpoint, Python raises `ValueError`, but TypeScript uses
-`https://app.ratel.sh/api/v1`.
+logs to the `/v1/logs` sibling of that URL, but TypeScript sends them to `${baseUrl}/logs`. With an
+API key, no base URL and no endpoint, Python still uses `https://app.ratel.sh/api/v1`, but TypeScript
+throws a `PlatformError` (code `config`) that names `RATEL_BASE_URL`.
 
 The SDK still reads the deprecated `RATEL_CLOUD_EVENTS` and `RATEL_CLOUD_INTENT_GRAPH` when the
 `RATEL_PLATFORM_*` name is not set. When both are set, the `RATEL_PLATFORM_*` name wins.
@@ -709,7 +776,8 @@ The SDK still reads the deprecated `RATEL_CLOUD_EVENTS` and `RATEL_CLOUD_INTENT_
 ### Self-hosted platform
 
 To use a self-hosted Ratel Platform, set its API root, including the `/api/v1` prefix, in one
-place: the `RATEL_BASE_URL` env variable or `platform.baseUrl`. Each platform request and both
+place: the `RATEL_BASE_URL` env variable or `platform.baseUrl` (the option wins). This is required:
+the SDK never falls back to a hosted platform. Each platform request and both
 OTLP defaults (`${baseUrl}/traces` and `${baseUrl}/logs`) then go to that platform:
 
 ```sh
@@ -728,7 +796,7 @@ is behind three subpaths. None of them loads the native addon:
 
 | Import | What it holds |
 | --- | --- |
-| `@ratel-ai/sdk/platform` | `RatelPlatformClient` (catalog writes, intent analysis, suggestion review over the v1 HTTP API), plus runtime attachment (`attach`, `attachIntentGraphSync`, `ratelPlatform`) and `resolvePlatformConfig` |
+| `@ratel-ai/sdk/platform` | `RatelPlatformClient` (catalog writes, intent analysis, suggestion review over the v1 HTTP API), plus runtime attachment (`attach`, `attachIntentGraphSync`, `ratelPlatform`), `experimentalCreateAgentConfig` (the prompts and models, for a runtime that `ratel()` does not create) and `resolvePlatformConfig` |
 | `@ratel-ai/sdk/otel` | The Ratel Platform OpenTelemetry destination (`RatelSpanProcessor`, `RatelLogRecordProcessor`) |
 | `@ratel-ai/sdk/platform/testing` | `MockPlatform`, an in-process fake of the Platform API |
 
@@ -751,7 +819,7 @@ them only when you use it. Runnable examples are in
 | `ratelCloud`, `RatelCloud`, `RatelCloudOptions` | `ratelPlatform`, `RatelPlatform`, `RatelPlatformOptions` |
 | `MockCloud`, `MockCloudOptions` | `MockPlatform`, `MockPlatformOptions` |
 
-Management & supervised self-improvement client for [Ratel Platform](https://app.ratel.sh): manage a project's
+Management & supervised continuous improvement client for [Ratel Platform](https://app.ratel.sh): manage a project's
 **platform skills catalog**, run **intent analysis** on conversations, and review the resulting
 **skill suggestions** — over the v1 HTTP API, authenticated by a project API key.
 
@@ -771,7 +839,7 @@ const skill = await platform.skills.create({
 });
 await platform.skills.publish(skill.id, { expectedVersion: skill.version });
 
-// — Supervised self-improvement (async: analyze → suggest → poll → review) —
+// — Supervised continuous improvement (async: analyze → suggest → poll → review) —
 const run = await platform.intents.analyze({
   messages: [{ role: "user", content: "how do I rotate the database credentials?" }],
   endUserId: "user-123",
@@ -790,7 +858,7 @@ for (const intent of run.intents.filter((i) => !i.covered)) {
 ```ts
 const platform = new RatelPlatformClient({
   apiKey: "rtl_…",                              // default RATEL_API_KEY — sent as `Authorization: Bearer`
-  baseUrl: "https://app.ratel.sh/api/v1",     // default RATEL_BASE_URL, then this; include /api/v1
+  baseUrl: "http://localhost:3000/api/v1",    // default RATEL_BASE_URL; required, include /api/v1
   timeoutMs: 30_000,                            // default per-request timeout
   fetch: customFetch,                           // injectable (testing, proxies, instrumentation)
   debug: true,                                  // log each request + response to the console
@@ -1174,6 +1242,23 @@ by `kind` then `entryId`. Each has `kind: "tool" | "skill" | "fact"`, `entryId`,
 `searchableDescription`. Only entries with an operator override are returned; an invalid project
 key throws `unauthorized`.
 
+#### `platform.agentConfig` — pull the published prompts and models (experimental)
+
+The low-level pull under `r.platform.experimentalAgentConfig`, for your own cache or schedule:
+
+```ts
+const result = await platform.agentConfig.get({ ifNoneMatch: previousEtag });
+if (result.status === 304) return; // keep the cached copy
+previousEtag = result.etag; // the strong ETag, `"<configVersion>"`
+result.body; // { configVersion, prompts: [{ id, name, description, text, variables, version }],
+             //   models: [{ id, name, description, provider, model, settings, version }] }
+```
+
+`get({ ifNoneMatch })` calls `GET /v1/agent-config` with the project key (scope `catalog:read`).
+The body is checked and only the fields this SDK knows are kept. A refusal throws a
+`PlatformError` (`not_found` when the feature is off for the project), and a body the SDK cannot
+read throws one with code `server_error`.
+
 #### `platform.skills` — managed-catalog write surface
 
 Skills live in one project and move through `draft → published → archived`. Every mutation
@@ -1371,7 +1456,7 @@ from a real 503.
 
 #### `platform.suggestions` — reviewing machine-drafted proposals
 
-Suggestions are proposals the self-improvement pipeline drafts from usage signals
+Suggestions are proposals the continuous improvement pipeline drafts from usage signals
 (`coverage_gap`, `surfaced_not_invoked`, `tool_error`). Two types:
 
 - **`new_skill`** — a full drafted skill for an uncovered intent; `patch` carries
@@ -1643,8 +1728,8 @@ halves of the SDK at one deployment:
 
 | Setting | Resolution order |
 |---|---|
-| Traces URL | `endpoint` → `RATEL_OTLP_ENDPOINT` → `${baseUrl}/traces` (default `https://app.ratel.sh/api/v1/traces`) |
-| Logs URL | `endpoint` → `RATEL_OTLP_LOGS_ENDPOINT` → `${baseUrl}/logs` (default `https://app.ratel.sh/api/v1/logs`) |
+| Traces URL | `endpoint` → `RATEL_OTLP_ENDPOINT` → `${baseUrl}/traces` (no default: with none set, it throws) |
+| Logs URL | `endpoint` → `RATEL_OTLP_LOGS_ENDPOINT` → `${baseUrl}/logs` (no default: with none set, it throws) |
 | Auth | `apiKey` → an `Authorization` header you passed → `RATEL_API_KEY` |
 
 Code-level config always beats ambient environment, and the `RATEL_API_KEY` fallback never
@@ -1715,6 +1800,12 @@ mock.seedRuntimeCatalogOverride({
   searchableDescription: "Current weather and forecasts.",
 });
 mock.clearRuntimeCatalogOverrides();
+
+// The agent config (GET /v1/agent-config): published prompts and models.
+mock.seedPrompt({ name: "support-agent", text: "You are the support agent for {{company}}.", version: 3 });
+mock.seedModel({ name: "support-agent", provider: "anthropic", model: "claude-opus-5-5" });
+mock.agentConfigEnabled = false; // answers 404, as while the feature is off for the project
+mock.clearAgentConfig();
 ```
 
 What to know when asserting against it:
@@ -1724,6 +1815,8 @@ What to know when asserting against it:
 - Runtime-catalog overrides are served sorted by `kind` then `entryId`, with the real endpoint's
   strong payload ETag and matching `If-None-Match` → 304 behavior. Seeding or clearing changed
   payloads moves the ETag.
+- `GET /v1/agent-config` hashes the `kind:id:version` lines of the published items, like the
+  platform: move `version` when you seed a changed item, or the ETag stays the same.
 - The mock serves `GET /v1/catalog` and `GET /v2/catalog` (including `/api/…` aliases) with
   their frozen seven- and eight-field ETags. v1 omits `searchableDescription`; v2 emits it and
   canonicalizes unset overrides to `null`.
@@ -1760,12 +1853,22 @@ ifNoneMatchMatches(`"${etagHex}"`, currentEtag);        // RFC 7232 weak compari
 The hashing step is intentionally left to you — the helpers are pure string/byte functions with
 no crypto dependency, so the module runs on any runtime.
 
+The `{{name}}` rule of the agent config is the
+[`protocol/agent-config/v1`](../../../protocol/agent-config/v1/README.md) contract, and this
+package's tests read its vectors, which the platform's tests read too.
+
 ## Serve an agent image (`@ratel-ai/sdk/serve`)
 
 Ratel runs the Docker image of an agent and sends one request for each run
 ([`protocol/sandbox/v1`](../../../protocol/sandbox/v1/README.md)). `serve(run)` makes the image
 answer the contract: `GET /ratel/health` and `POST /ratel/run` on `$PORT` (default 8080). The subpath
 uses Node built-ins only and never loads the native addon.
+
+An agent built on a framework uses the `serve(agent, { fakes })` of its framework's package instead
+(`@ratel-ai/vercel-ai-sdk`, `@ratel-ai/mastra`, `@ratel-ai/openai-agents`, `@ratel-ai/langgraph`,
+`@ratel-ai/eve`; see [`src/adapters`](../../adapters/README.md)). The `ratel` CLI writes and checks
+the entry: `npx @ratel-ai/cli init`, then `npx @ratel-ai/cli doctor` (`@ratel-ai/cli` 0.4.0 or
+later; its versions 0.2.0 and lower are the old MCP gateway CLI).
 
 ```ts
 import { serve, tool } from "@ratel-ai/sdk/serve";
@@ -1790,6 +1893,63 @@ not retried. A `fake` now gets a
 second argument, `{ name }`: a fake that takes an optional second parameter of its own reads it. An invalid request answers 400 and a thrown error answers 500, with
 `{"error": {"code", "message"}}`. `currentRun()` gives the run id and the W3C `traceparent`, and
 `recordUsage({inputTokens, outputTokens, costUsd})` adds model usage to the response.
+
+### The core of `serve(agent)` (`@ratel-ai/sdk/tools`)
+
+Each framework package exports `serve(agent, { fakes })`, `withRatel(agent)` and `fake(tool, fn)`,
+built on this subpath. It is for adapter authors:
+
+- `agentRun(run, { fakes })` and `serveAgent(run, options)`: the run function of an agent for
+  `serve()`. Each run gets the fakes, the standard input as messages (`{ messages }`, `{ message }`
+  or a string, else `invalid_input`), the params, the run id and the `traceparent`. The run runs
+  inside the run's trace context (read by the global OpenTelemetry propagator), and telemetry is
+  flushed after it. `recordUsage(usage)` adds the run's tokens to its response.
+- `ratelTools(tools, adapter, { agent, fakes })`: wraps a record or a list of a framework's tools,
+  returned with the same shape and type. The adapter is the package's existing adapter object
+  (`aiSdk()`), which carries `read`, `wrap` and `describe`. Each tool applies the mode of the run
+  like `tool()`, takes the description that the run request gives it
+  (`tools.<name>.description`), and is in the agent's catalog.
+- `sendAgentCatalog(agent, tools)`: the agent's catalog. Inside a run, the tools go in
+  `declaredTools` of the run response. The definitions go out as `ratel.catalog.definition` log
+  events with `gen_ai.agent.name`, at the first run (or the first call of a wrapped tool) and again
+  when the catalog changes, never at import.
+- `sendToolCatalogs(agent?)`: the catalogs of the tools that `ratelTools` wrapped outside a run
+  (`withRatel` at start-up). `agentRun` calls it when each run starts, so `declaredTools` lists
+  those tools even when the agent calls none. An adapter calls it on the agent's call path in
+  production. A run that sets a description for one of those tools, and no wrapper of the run
+  showed it to the model, fails with `override_unsupported`.
+- `refuseOutsideDescriptions(agent?)`: inside a run, fails with `override_unsupported` before
+  the agent runs when the run sets a description for a tool wrapped outside the run. An adapter
+  whose serve takes an agent built at start-up (a compiled graph) calls it when the run starts.
+- `fakeFor<Typing>()`: the package's `fake(tool, fn)`, typed from its tools through a
+  `ToolTyping`. `fake("name", fn)` is untyped, for MCP tools and context functions.
+
+Outside a run a wrapped tool returns what the real tool returns, as it is: a tool whose
+`execute` is an async generator still streams. In mode `live` a streaming tool passes each value
+on, and the run records its last value.
+
+A simulated tool answers from its fake: the `fakes` of `ratelTools`, else the run's (the eval
+entry gives them, `useRunFakes()`), by the tool object or by its name. Without one, it asks Ratel's
+simulator inside Ratel's run container (`RATEL_SECRET_NAMES` defined, also when empty, and
+`RATEL_BASE_URL` set), and fails with `no_fake` elsewhere, also in a local run with
+`RATEL_BASE_URL` and `RATEL_API_KEY` set. A context function of `tool(name, { execute })` takes
+the run's fake of its name. The subpath never loads the native engine.
+
+```ts
+import { serve } from "@ratel-ai/sdk/serve";
+import { agentRun, fake, ratelTools } from "@ratel-ai/sdk/tools";
+import { aiSdk } from "@ratel-ai/vercel-ai-sdk";
+
+serve(
+  agentRun(({ messages }) => generateText({ model, tools: ratelTools(tools, aiSdk(), { agent: "support" }), messages }), {
+    fakes: [fake(refundOrder, ({ orderId }) => ({ orderId, status: "refunded" }))],
+  }),
+);
+```
+
+For an adapter whose tools run outside this process (eve runs them in its own server), `run` also
+gets the `fixtures` of the request, and `recordToolCall({ name, args, mode, result })` adds a call to
+the response.
 
 ## Package layout
 

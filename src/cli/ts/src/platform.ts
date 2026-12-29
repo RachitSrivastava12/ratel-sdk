@@ -1,5 +1,10 @@
 import { openAsBlob } from "node:fs";
-import { PlatformError, resolvePlatformConfig, Transport } from "@ratel-ai/sdk/platform";
+import {
+  PlatformError,
+  resolveApiKey,
+  resolvePlatformConfig,
+  Transport,
+} from "@ratel-ai/sdk/platform";
 import { CliError, EXIT } from "./errors.js";
 import { CLI_USER_AGENT } from "./version.js";
 
@@ -52,6 +57,8 @@ export interface PlatformClient {
   getVersion(versionId: string): Promise<Version>;
   startRun(body: unknown): Promise<SandboxRun>;
   getRun(runId: string): Promise<SandboxRun>;
+  /** The text at `path` of the API (a guide in Markdown), or `null` when Ratel has no such page. */
+  text(path: string): Promise<string | null>;
 }
 
 /**
@@ -59,15 +66,23 @@ export interface PlatformClient {
  * the key goes only to the origin of `RATEL_BASE_URL`. No key: a usage error, before any work.
  */
 export function platformClient(env: Env): PlatformClient {
-  const noRedirect: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "error" });
-  const config = resolvePlatformConfig({ fetch: noRedirect, userAgent: CLI_USER_AGENT }, env);
-  if (!config.apiKey) {
+  if (!resolveApiKey({}, env)) {
     throw new CliError(
-      "RATEL_API_KEY is not set. Create a project key on Ratel and set RATEL_API_KEY (and RATEL_BASE_URL for your own Ratel).",
+      "RATEL_API_KEY is not set. Create a project key on your Ratel and set RATEL_API_KEY and RATEL_BASE_URL.",
       EXIT.usage,
       "config",
     );
   }
+  if (!env.RATEL_BASE_URL) {
+    throw new CliError(
+      "RATEL_BASE_URL is not set. Set it to the API root of your Ratel, with /api/v1 (for example http://localhost:3000/api/v1).",
+      EXIT.usage,
+      "config",
+    );
+  }
+  const config = resolvePlatformConfig({ userAgent: CLI_USER_AGENT }, env);
+  const ratelFetch = timeoutsNamed(config.timeoutMs);
+  if (!config.apiKey) throw new CliError("RATEL_API_KEY is not set.", EXIT.usage, "config");
   if (!URL.canParse(config.baseUrl)) {
     throw new CliError(`RATEL_BASE_URL is not an address: ${config.baseUrl}`, EXIT.usage, "config");
   }
@@ -75,7 +90,8 @@ export function platformClient(env: Env): PlatformClient {
   const transport = new Transport({
     apiKey,
     baseUrl: config.baseUrl,
-    fetch: noRedirect,
+    fetch: ratelFetch,
+    timeoutMs: config.timeoutMs,
     userAgent: CLI_USER_AGENT,
   });
   const id = (value: string) => encodeURIComponent(value);
@@ -86,6 +102,42 @@ export function platformClient(env: Env): PlatformClient {
     getVersion: (versionId) => transport.json("GET", `/sandboxes/versions/${id(versionId)}`),
     startRun: (body) => transport.json("POST", "/sandbox-runs", { body }),
     getRun: (runId) => transport.json("GET", `/sandbox-runs/${id(runId)}`),
+    async text(path) {
+      let response: Response;
+      let body: string;
+      try {
+        response = await ratelFetch(`${config.baseUrl.replace(/\/+$/, "")}${path}`, {
+          method: "GET",
+          headers: { authorization: `Bearer ${apiKey}`, accept: "text/markdown, text/plain" },
+          redirect: "error",
+          signal: AbortSignal.timeout(config.timeoutMs),
+        });
+        body = await response.text();
+      } catch (error) {
+        throw new CliError(
+          error instanceof RequestTimeout
+            ? error.message
+            : `GET ${path} got no answer: ${(error as Error).message}`,
+          EXIT.unavailable,
+          "network_error",
+        );
+      }
+      if (response.status === 404) return null;
+      if (!response.ok) {
+        let json: unknown = null;
+        try {
+          json = JSON.parse(body);
+        } catch {
+          // Not JSON: the status says enough.
+        }
+        throw new PlatformError(`GET ${path} answered ${response.status}`, {
+          status: response.status,
+          code: response.status >= 500 ? "server_error" : "invalid",
+          body: json,
+        });
+      }
+      return body;
+    },
     async upload(target, file) {
       const toRatel =
         target.authorize === true && new URL(target.url).origin === new URL(config.baseUrl).origin;
@@ -152,4 +204,31 @@ export async function poll<T>(
     }
     await options.sleep(options.intervalMs);
   }
+}
+
+/** A request to Ratel that got no answer in time. Its message names the request and the wait. */
+export class RequestTimeout extends Error {
+  constructor(method: string, url: string, timeoutMs: number) {
+    super(`${method} ${new URL(url).pathname} did not answer in ${Math.round(timeoutMs / 1000)} s`);
+    this.name = "RequestTimeout";
+  }
+}
+
+/** `error` as a {@link RequestTimeout} when it is the timeout of a request, else `error`. */
+export function nameTimeout(error: unknown, method: string, url: string, timeoutMs: number) {
+  return error instanceof Error && error.name === "TimeoutError"
+    ? new RequestTimeout(method, url, timeoutMs)
+    : error;
+}
+
+/** `fetch` that refuses redirects and names the request when it times out. */
+function timeoutsNamed(timeoutMs: number): typeof fetch {
+  return async (input, init) => {
+    try {
+      return await fetch(input, { ...init, redirect: "error" });
+    } catch (error) {
+      const url = input instanceof Request ? input.url : String(input);
+      throw nameTimeout(error, init?.method ?? "GET", url, timeoutMs);
+    }
+  };
 }
