@@ -1,14 +1,15 @@
 {
   "name": "@ratel-ai/sdk-linux-arm64-gnu",
-  "version": "0.14.0",
+  "version": "0.17.0",
   "cpu": [
     "arm64"
   ],
   "main": "ratel-sdk.linux-arm64-gnu.node",
   "files": [
-    "ratel-sdk.linux-arm64-gnu.node"
+    "ratel-sdk.linux-arm64-gnu.node",
+    "LICENSE.md"
   ],
-  "description": "TypeScript SDK for Ratel \u2014 context engineering platform for AI agents. BM25 tool retrieval, MCP ingestion, framework-neutral capability tools.",
+  "description": "TypeScript SDK for Ratel \u2014 the continuous improvement platform for AI agents. BM25 tool retrieval, MCP ingestion, framework-neutral capability tools.",
   "keywords": [
     "mcp",
     "ai-agents",

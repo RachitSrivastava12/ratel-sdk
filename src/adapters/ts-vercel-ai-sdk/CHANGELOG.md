@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added
+
+- `serve(agent, { fakes })`: the entry point of the agent's image for Ratel's evals. It takes a `ToolLoopAgent` or a function, and applies each run's tool modes (`simulated`, `recorded`, `live`) and tool descriptions.
+- `fake(tool, fn)`: a fake for mode `simulated`, typed from the AI SDK tool; `fake("name", fn)` for a tool from an MCP server.
+- `withRatel(agent)`: the agent's tools in its Ratel catalog, for production. It takes a `ToolLoopAgent`, its settings, or a set of tools. With an agent or its settings, the catalog goes out at each call of the agent when it changed. A tool whose `execute` is an async generator still streams.
+
+### Changed
+
+- The published `@ratel-ai/sdk` peer is now `>=0.17.0 <1.0.0`: 0.17.0 is the first SDK with `@ratel-ai/sdk/tools`, which `serve`, `withRatel` and `fake` use.
+
 ## [0.6.0-rc.2] - 2026-11-22
 
 ### Changed

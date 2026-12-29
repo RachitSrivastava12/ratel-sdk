@@ -16,6 +16,7 @@ Only wiring an exporter needs the extra.
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import sys
@@ -26,7 +27,7 @@ from enum import Enum
 from threading import RLock
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import CAPTURE_CONTENT_ENV
+from . import CAPTURE_CONTENT_ENV, COMMIT_ENV_VARS, VCS_REF_HEAD_REVISION
 
 if TYPE_CHECKING:
     from opentelemetry.sdk._logs import LogRecordProcessor, ReadWriteLogRecord
@@ -107,6 +108,21 @@ _INIT_LOCK = RLock()
 # (the SDK's runtime-events default source_id, ADR-0020). None until an enabled init()
 # actually installs the provider, so readers never see a name no telemetry carries.
 _recorded_service_name: str | None = None
+
+
+_COMMIT_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def commit_from_env(env: Mapping[str, str] | None = None) -> str | None:
+    """The running commit from the first of ``COMMIT_ENV_VARS`` that holds 7 to 40 hex
+    characters, in lower case; None when none does. ``init()`` puts it on the resource as
+    ``vcs.ref.head.revision``."""
+    resolved_env = os.environ if env is None else env
+    for name in COMMIT_ENV_VARS:
+        value = resolved_env.get(name, "").strip().lower()
+        if _COMMIT_SHA.match(value):
+            return value
+    return None
 
 
 @dataclass(frozen=True)
@@ -546,7 +562,7 @@ def _init_locked(
 
     try:
         from opentelemetry import _logs, trace
-        from opentelemetry._logs._internal import ProxyLoggerProvider
+        proxy_logger_provider = _proxy_logger_provider_class()
         from opentelemetry.sdk._logs import LoggerProvider
         from opentelemetry.sdk.resources import SERVICE_NAME, Resource
         from opentelemetry.sdk.trace import TracerProvider
@@ -567,7 +583,7 @@ def _init_locked(
         return cast("TelemetryHandle", owned)
     if not isinstance(current_provider, ProxyTracerProvider):
         raise _foreign_provider_error()
-    if not isinstance(_logs.get_logger_provider(), ProxyLoggerProvider):
+    if not isinstance(_logs.get_logger_provider(), proxy_logger_provider):
         raise _foreign_provider_error()
     cfg = resolve_otlp_config(
         api_key=api_key,
@@ -578,6 +594,10 @@ def _init_locked(
         service_name=service_name,
     )
     resource = Resource.create({SERVICE_NAME: cfg.service_name})
+    commit = commit_from_env()
+    # A commit the host set (OTEL_RESOURCE_ATTRIBUTES) wins over the environment's.
+    if commit is not None and VCS_REF_HEAD_REVISION not in resource.attributes:
+        resource = resource.merge(Resource({VCS_REF_HEAD_REVISION: commit}))
     provider = TracerProvider(resource=resource)
     provider.add_span_processor(
         ratel_span_processor(
@@ -771,3 +791,18 @@ def content_capture_mode(env: Mapping[str, str] | None = None) -> ContentCapture
         return ContentCapture.NO_CONTENT
     parsed = _parse_content_capture(raw)
     return parsed if parsed is not None else ContentCapture.NO_CONTENT
+
+
+def _proxy_logger_provider_class() -> type:
+    """The class of OpenTelemetry's default global logger provider, before one is set.
+
+    OpenTelemetry 1.46 moved the logs API from `opentelemetry._logs` to `opentelemetry.logs`.
+    """
+    for module in ("opentelemetry.logs._internal", "opentelemetry._logs._internal"):
+        try:
+            found = getattr(importlib.import_module(module), "ProxyLoggerProvider", None)
+        except ImportError:
+            continue
+        if isinstance(found, type):
+            return found
+    raise ModuleNotFoundError(_EXTRA_HINT)

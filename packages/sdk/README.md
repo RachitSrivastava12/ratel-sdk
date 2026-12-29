@@ -4,8 +4,7 @@
 
   <p>
     <a href="https://docs.ratel.sh">Docs</a> •
-    <a href="https://github.com/ratel-ai/skills">Skills</a> •
-    <a href="https://discord.gg/75vAPdjYqT">Discord</a>
+    <a href="https://app.slack.com/t/ratelclub/join/Wn5w68JcbVc">Slack</a>
   </p>
 
   <p>
@@ -13,8 +12,8 @@
     <a href="https://pypi.org/project/ratel-ai/"><img src="https://img.shields.io/pypi/v/ratel-ai?label=PyPI&color=3775a9" alt="PyPI" /></a>
     <a href="https://crates.io/crates/ratel-ai-core"><img src="https://img.shields.io/crates/v/ratel-ai-core?label=crates.io&color=e57300" alt="crates.io" /></a>
     <a href="https://github.com/ratel-ai/ratel-sdk/stargazers"><img src="https://img.shields.io/github/stars/ratel-ai/ratel-sdk?style=social" alt="GitHub stars" /></a>
-    <a href="https://discord.gg/75vAPdjYqT"><img src="https://img.shields.io/discord/1478702964003705015?label=Discord&logo=discord&logoColor=white&color=5865F2" alt="Discord" /></a>
-    <a href="#license"><img src="https://img.shields.io/badge/license-Apache--2.0%20%26%20MIT-blue" alt="license" /></a>
+    <a href="https://app.slack.com/t/ratelclub/join/Wn5w68JcbVc"><img src="https://img.shields.io/badge/Slack-join-4A154B?logo=slack&logoColor=white" alt="Slack" /></a>
+    <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license" /></a>
   </p>
 </div>
 
@@ -24,7 +23,7 @@
 
 ## Introduction
 
-The context engineering layer for AI agents. Selects only the tools and skills relevant to each turn, recovering accuracy lost to tool overload and cutting what you pay per call. No vector DB, no infra.
+The SDK of Ratel, the continuous improvement platform for AI agents. It selects only the tools and skills relevant to each turn, recovering accuracy lost to tool overload and cutting what you pay per call. No vector DB, no infra.
 
 ## Why
 
@@ -32,7 +31,7 @@ The context engineering layer for AI agents. Selects only the tools and skills r
 - **Accuracy:** Models get worse as that context grows. Crowd it with tools, skills, and instructions a turn doesn't need and the model picks the wrong option and drifts off task.
 - **Ratel fixes both:** it indexes your tools and skills into a catalog the agent *progressively discloses*, searching for what each turn needs and injecting only the matching capabilities instead of loading everything up front. Constant grounding your agent always needs — a shop's address, a brand's voice — is registered as *facts* and pushed into context, re-injected only when it isn't already fresh in the transcript.
 
-Across local, open-source, and frontier model setups, Ratel cuts token usage and recovers accuracy lost to tool overload, with no vector DB required. Full results: [benchmark.ratel.sh](https://benchmark.ratel.sh)
+Across local, open-source, and frontier model setups, Ratel cuts token usage and recovers accuracy lost to tool overload, with no vector DB required.
 
 ## Quickstart
 
@@ -139,15 +138,6 @@ The indexes use BM25 by default, the same algorithm behind most search engines, 
 
 [Full docs](https://docs.ratel.sh)
 
-## Related projects
-
-Related open-source projects extend and validate this repository:
-
-| Project | Repo | What it is |
-|---|---|---|
-| **ratel-local** | [ratel-ai/ratel-mcp](https://github.com/ratel-ai/ratel-mcp) | The local distribution for your Coding Agents: Ratel in front of your MCP setup. |
-| **ratel-bench** | [ratel-ai/ratel-bench](https://github.com/ratel-ai/ratel-bench) | The benchmark harness behind [benchmark.ratel.sh](https://benchmark.ratel.sh). |
-
 ## Repo layout
 
 ```
@@ -182,5 +172,5 @@ pnpm install && pnpm -r build && pnpm -r test       # TypeScript
 
 ## License
 
-The `ratel-ai-core` engine is licensed under [Apache-2.0](../../LICENSE-APACHE) — an explicit patent grant for the engine others embed. Everything else (SDKs, telemetry helpers, examples) is [MIT](../../LICENSE.md). See [ADR-0009](../../docs/adr/0009-licensing.md) for the rationale.
+Everything in this repository — the `ratel-ai-core` engine, the SDKs, telemetry helpers, and examples — is [MIT](../../LICENSE.md). Releases of `ratel-ai-core` up to and including 0.12.0-rc.7 remain licensed under Apache-2.0; see [NOTICE](../../NOTICE).
 

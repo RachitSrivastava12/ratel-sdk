@@ -2,7 +2,9 @@
   "$schema": "https://typedoc.org/schema.json",
   "entryPoints": [
     "src/index.ts",
-    "src/testkit/index.ts"
+    "src/testkit/index.ts",
+    "src/serve/index.ts",
+    "src/tools/index.ts"
   ],
   "readme": "none",
   "emit": "none",
@@ -23,7 +25,8 @@
     "src/platform/skills.ts:SkillsClient",
     "src/platform/suggestions.ts:SuggestionsClient",
     "src/platform/runtime/delivery-status.ts:RuntimeDeliveryStatus",
-    "src/platform/runtime/delivery-status.ts:DeliveryResult"
+    "src/platform/runtime/delivery-status.ts:DeliveryResult",
+    "src/platform/errors.ts:PlatformError"
   ],
   "externalSymbolLinkMappings": {
     "@ratel-ai/telemetry": {

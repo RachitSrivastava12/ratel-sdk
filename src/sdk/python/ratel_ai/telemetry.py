@@ -176,6 +176,35 @@ def record_catalog_definitions(
         or not _capture_content_on_event()
     ):
         return
+    _emit_catalog_definitions(kind, definitions, emitted_hashes, use_definition_overrides)
+
+
+#: The attribute that names the agent of a catalog definition (OpenTelemetry GenAI).
+GEN_AI_AGENT_NAME = "gen_ai.agent.name"
+
+
+def record_agent_catalog_definitions(agent: str, definitions: Sequence[Any]) -> bool:
+    """Send the catalog of one agent (`ratel_ai.tools`) as catalog definition events.
+
+    The same `ratel.catalog.definition` events that a catalog emits, each with
+    `gen_ai.agent.name`. Unlike `record_catalog_definitions`, it needs no opt-in and ignores the
+    content-capture switch: a tool definition is code, not conversation. It sends every
+    definition: the caller sends a catalog only when its hash changed. Returns False, sending
+    nothing, while telemetry is not set up.
+    """
+    if not _ENABLED:
+        return False
+    _emit_catalog_definitions("tool", definitions, {}, False, {GEN_AI_AGENT_NAME: agent})
+    return True
+
+
+def _emit_catalog_definitions(
+    kind: str,
+    definitions: Sequence[Any],
+    emitted_hashes: dict[str, str],
+    use_definition_overrides: bool,
+    extra_attributes: dict[str, Any] | None = None,
+) -> None:
     for definition in definitions:
         tags = list(getattr(definition, "tags", []))
         override = getattr(definition, "experimental_searchable_description", None)
@@ -232,6 +261,8 @@ def record_catalog_definitions(
                 attributes[RATEL_CATALOG_SCHEMA_OMITTED] = True
         if use_definition_overrides:
             attributes[RATEL_CATALOG_USE_DEFINITION_OVERRIDES] = True
+        if extra_attributes:
+            attributes.update(extra_attributes)
         _logger().emit(event_name=RATEL_CATALOG_DEFINITION, attributes=attributes)
         emitted_hashes[definition.id] = dedupe_hash
 
@@ -429,9 +460,7 @@ async def trace_execute_tool(
     No-op pass-through when telemetry is disabled.
     """
     if not _ENABLED:
-        return await run(
-            _event_projection(invocation_id=new_runtime_event_id(), turn_id=turn_id)
-        )
+        return await run(_event_projection(invocation_id=new_runtime_event_id(), turn_id=turn_id))
     with _tracer().start_as_current_span(
         f"{EXECUTE_TOOL} {tool_id}", kind=SpanKind.INTERNAL
     ) as span:
@@ -588,6 +617,29 @@ def _resolve_capture_override(
     return None
 
 
+def _with_sdk_user_agent(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Put the SDK product token in front of the User-Agent of the OTel exporter.
+
+    The exporter lets a caller header replace its own ``OTel-OTLP-Exporter-Python/<v>``, so
+    the token of the exporter is kept after the SDK one (ADR 0014 of ratel-ai/ratel). A
+    User-Agent that the caller set wins.
+    """
+    resolved = dict(headers or {})
+    if any(name.lower() == "user-agent" for name in resolved):
+        return resolved
+    from importlib.metadata import PackageNotFoundError, version
+
+    from .platform.user_agent import sdk_user_agent
+
+    try:
+        otel = version("opentelemetry-exporter-otlp-proto-http")
+    except PackageNotFoundError:  # pragma: no cover - the exporter is the otlp extra
+        resolved["User-Agent"] = sdk_user_agent()
+    else:
+        resolved["User-Agent"] = f"{sdk_user_agent()} OTel-OTLP-Exporter-Python/{otel}"
+    return resolved
+
+
 class _TelemetryHandle:
     """Per-call shutdown behavior over the shutdown handle init() may reuse.
 
@@ -688,6 +740,8 @@ def configure_telemetry(
             "pip install 'ratel-ai[otlp]' — or register your own OpenTelemetry provider, "
             "since the SDK emits ratel.*/gen_ai.* telemetry to whichever providers are active."
         ) from exc
+
+    headers = _with_sdk_user_agent(headers)
 
     # High-level config defaults to the ratel.*/gen_ai.* signal filter, so unrelated
     # application spans are not shipped (privacy + cost); opt in to all spans explicitly.

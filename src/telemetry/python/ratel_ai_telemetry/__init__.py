@@ -27,6 +27,22 @@ CAPTURE_CONTENT_ENV: Final = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
 #: The generic content-capture gate must also allow EventRecord content.
 EXPERIMENTAL_CATALOG_DEFINITIONS_ENV: Final = "RATEL_EXPERIMENTAL_CATALOG_DEFINITIONS"
 
+# OpenTelemetry's VCS attribute: the commit that produced the running code (CONVENTIONS.md
+# § The commit). Ratel links each trace to it.
+VCS_REF_HEAD_REVISION: Final = "vcs.ref.head.revision"
+
+# The environment variables that name the running commit, in priority order. Only 7 to 40 hex
+# characters count; a variable with any other value is skipped.
+COMMIT_ENV_VARS: Final = (
+    "RATEL_COMMIT",
+    "GITHUB_SHA",
+    "VERCEL_GIT_COMMIT_SHA",
+    "RENDER_GIT_COMMIT",
+    "RAILWAY_GIT_COMMIT_SHA",
+    "HEROKU_SLUG_COMMIT",
+    "SOURCE_VERSION",
+)
+
 # ---------------------------------------------------------------------------
 # Span names (CONVENTIONS.md, Tier 2)
 # ---------------------------------------------------------------------------
@@ -51,6 +67,8 @@ RATEL_UPSTREAM_REGISTER: Final = "ratel.upstream.register"
 
 #: ratel.auth.flow — MCP auth flow.
 RATEL_AUTH_FLOW: Final = "ratel.auth.flow"
+#: ratel.prompt.read — one read of a managed prompt (agent config).
+RATEL_PROMPT_READ: Final = "ratel.prompt.read"
 
 # ---------------------------------------------------------------------------
 # EventRecord names (CONVENTIONS.md)
@@ -152,6 +170,12 @@ RATEL_SKILL_ID: Final = "ratel.skill.id"
 
 #: ratel.auth.outcome — "ok" / "refreshed" / "needs_auth" / "failed" (see AuthOutcome).
 RATEL_AUTH_OUTCOME: Final = "ratel.auth.outcome"
+#: ratel.prompt.name — the managed prompt read, on the ratel.prompt.read span.
+RATEL_PROMPT_NAME: Final = "ratel.prompt.name"
+#: ratel.prompt.version — the published version served, as a decimal string; absent for a fallback.
+RATEL_PROMPT_VERSION: Final = "ratel.prompt.version"
+#: ratel.prompt.source — platform (the published copy) or fallback (the caller's text).
+RATEL_PROMPT_SOURCE: Final = "ratel.prompt.source"
 
 #: ratel.experiment.id — configured experiment id.
 RATEL_EXPERIMENT_ID: Final = "ratel.experiment.id"
@@ -439,6 +463,7 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "CAPTURE_CONTENT_ENV",
+    "COMMIT_ENV_VARS",
     "EXPERIMENTAL_CATALOG_DEFINITIONS_ENV",
     "EXECUTE_TOOL",
     "GEN_AI_INFERENCE_DETAILS",
@@ -451,7 +476,11 @@ __all__ = [
     "GEN_AI_TOOL_CALL_RESULT",
     "GEN_AI_TOOL_NAME",
     "RATEL_AUTH_FLOW",
+    "RATEL_PROMPT_READ",
     "RATEL_AUTH_OUTCOME",
+    "RATEL_PROMPT_NAME",
+    "RATEL_PROMPT_VERSION",
+    "RATEL_PROMPT_SOURCE",
     "RATEL_CATALOG_CONTENT_HASH",
     "RATEL_CATALOG_DEFINITION",
     "RATEL_CATALOG_DESCRIPTION",
@@ -535,6 +564,7 @@ __all__ = [
     "RATEL_UPSTREAM_TOOL_COUNT",
     "RATEL_UPSTREAM_TRANSPORT",
     "SEMCONV_VERSION",
+    "VCS_REF_HEAD_REVISION",
     "AuthOutcome",
     "ExperimentArmOutcome",
     "ExperimentArmRole",

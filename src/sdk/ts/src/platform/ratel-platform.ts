@@ -11,8 +11,14 @@
 
 import type { RankFn, SearchMethod } from "../catalog.js";
 import type { IntentGraph } from "../registry.js";
-import { type PlatformConfig, resolvePlatformConfig } from "./config.js";
+import { type PlatformConfig, resolveApiKey, resolvePlatformConfig } from "./config.js";
 import { PlatformError } from "./errors.js";
+import {
+  type ExperimentalAgentConfig,
+  type ExperimentalAgentConfigOptions,
+  experimentalCreateAgentConfig,
+  offAgentConfig,
+} from "./runtime/agent-config.js";
 import {
   type AttachOptions,
   attach,
@@ -54,8 +60,8 @@ export type RatelPlatformIntentGraphOptions = Omit<
 /**
  * The `platform` option of `ratel()`. `apiKey`, `baseUrl`, `fetch` and `timeoutMs`
  * apply to every feature and resolve through `resolvePlatformConfig` of
- * `@ratel-ai/sdk/platform`: the option, then `RATEL_API_KEY` / `RATEL_BASE_URL`, then
- * the default.
+ * `@ratel-ai/sdk/platform`: the option, then `RATEL_API_KEY` / `RATEL_BASE_URL`.
+ * `baseUrl` has no default: with neither set, `ratel()` throws a `PlatformError` (`config`).
  */
 export interface RatelPlatformConfig extends PlatformConfig {
   /** Stable deployment source. Defaults to the runtime's event-stream source id. */
@@ -81,6 +87,12 @@ export interface RatelPlatformConfig extends PlatformConfig {
    * means `"precise"`. Do not set `method` or `retrieveFn` with it.
    */
   toolPicker?: boolean | ToolPickerMode;
+  /**
+   * ⚠️ Experimental. Read the prompts and models that the project publishes in the Catalog:
+   * one fetch at start, then a conditional GET every `pollIntervalMs` (default 5 min). Default
+   * off. An object turns it on with tuning. Gives `r.platform.experimentalAgentConfig`.
+   */
+  experimentalAgentConfig?: boolean | ExperimentalAgentConfigOptions;
 }
 
 /** `r.platform`: the Platform API plus the lifecycle of the Platform features of one runtime. */
@@ -100,6 +112,12 @@ export interface RatelPlatformRuntime extends RatelPlatform {
   close(): Promise<void>;
   /** Pull and apply changed Platform definitions. `false` when `definitions` is off. */
   refreshDefinitions(): Promise<boolean>;
+  /**
+   * ⚠️ Experimental. The published prompts and models, read synchronously from a local copy,
+   * with the caller's fallbacks. With `experimentalAgentConfig` off it sends no request and
+   * serves the fallbacks only (`status` `"off"`).
+   */
+  readonly experimentalAgentConfig: ExperimentalAgentConfig;
 }
 
 /** The parts of a `ratel()` runtime that the Platform features use. */
@@ -140,11 +158,13 @@ export function setupRatelPlatform(
 ): RatelPlatformSetup {
   const options: RatelPlatformConfig = platform === true ? {} : platform;
   const shared = sharedConfig(options);
-  if (!resolvePlatformConfig(shared).apiKey) {
+  if (!resolveApiKey(shared)) {
     throw configError(
       "ratel({ platform }) needs an API key: pass platform.apiKey or set RATEL_API_KEY",
     );
   }
+  // No address: throws here, before any catalog exists, and never picks a hosted Ratel.
+  resolvePlatformConfig(shared);
   if (options.events === false && options.definitions === true) {
     throw configError("ratel({ platform }): platform.definitions needs platform.events");
   }
@@ -174,6 +194,7 @@ function connectRatelPlatform(
   const sourceId = options.sourceId === undefined ? {} : { sourceId: options.sourceId };
   const attachment = startEvents(host, options, shared, sourceId);
   const intentGraph = startIntentGraph(host, options, shared, sourceId);
+  const agentConfig = startAgentConfig(options, shared);
   let verifier: RuntimeEventsPublisher | undefined;
   let closing: Promise<void> | undefined;
 
@@ -185,13 +206,15 @@ function connectRatelPlatform(
       verifier ??= new RuntimeEventsPublisher(shared);
       return verifier.verify();
     },
-    ready: () => settled([platformDefinitionsReady(host), intentGraph.loaded]),
+    experimentalAgentConfig: agentConfig,
+    ready: () => settled([platformDefinitionsReady(host), intentGraph.loaded, agentConfig.ready()]),
     flush: () => settled([attachment?.flush(), intentGraph.loaded.then((sync) => sync?.flush())]),
     close: () => {
       closing ??= settled([
         attachment?.close(),
         intentGraph.loaded.then((sync) => sync?.close()),
         verifier?.close(),
+        agentConfig.close(),
       ]);
       return closing;
     },
@@ -285,6 +308,17 @@ function startIntentGraph(
     },
   );
   return { loaded };
+}
+
+/** Start reading the agent config, or give the fallback-only handle when it is off. */
+function startAgentConfig(
+  options: RatelPlatformConfig,
+  shared: PlatformConfig,
+): ExperimentalAgentConfig {
+  const option = options.experimentalAgentConfig;
+  if (option === undefined || option === false) return offAgentConfig();
+  const tuning = typeof option === "object" ? option : {};
+  return experimentalCreateAgentConfig({ ...tuning, ...shared });
 }
 
 function warnIntentGraphFailure(error: unknown): void {

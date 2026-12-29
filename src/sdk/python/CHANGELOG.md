@@ -6,6 +6,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Each prompt read records the prompt version it served.** `prompts.get` emits a `ratel.prompt.read` span, as a child of the active span, with `ratel.prompt.name`, `ratel.prompt.version` (the published version as a string; absent for a fallback) and `ratel.prompt.source` (`platform` or `fallback`). Ratel Platform reads them to know the prompt version of each run. The span never holds the prompt text or the variables, and the SDK never changes the active span.
+  With an older `ratel-ai-telemetry`, the SDK uses the same names.
+
+## [0.16.0] - 2026-12-09
+
+### Added
+
+- **Prompts and models from the Ratel Platform (experimental).** `ratel(platform={"experimental_agent_config": True})` fetches the prompts and models that the project publishes in the Catalog (`GET /v1/agent-config`, contract `protocol/agent-config/v1`) at start, then checks for a change with `If-None-Match` every 5 minutes (`poll_interval_ms`). `r.platform.experimental_agent_config.prompts.get(name, variables=..., fallback=...)` and `.models.get(name, fallback=...)` read the local copy synchronously and fall back to your values when the platform is unreachable or the item is not published. A failed check keeps the last good copy; a `404` (feature off for the project) serves the fallbacks. Same behavior as the TypeScript SDK. `RatelPlatformClient.agent_config.get(if_none_match=...)`, `experimental_create_agent_config` and `AgentConfigNotFoundError` are new, and `MockPlatform` serves the endpoint (`seed_prompt`, `seed_model`, `agent_config_enabled`).
+- **`ratel_tools(..., send_now=True)` sends the agent's catalog at once, also outside a run.** An adapter sets it on the agent's call path, so an agent whose tools are never called still has a catalog.
+- **`ratel_ai.tools`: the core of the framework adapters' `serve(agent, fakes=...)`, `with_ratel(agent)` and `fake(tool, fn)`.** `ratel_tools(tools, adapter=None, fakes=..., declare=..., discovery=...)` wraps an agent's tools with the modes of each run (`simulated`, `recorded`, `live`) and the description overrides of a run; plain functions need no adapter (name, docstring and input schema come from the function). `agent_run` and `serve_agent` give the run function of an agent, and `send_agent_catalog` sends the agent's catalog at its first run. The module never loads the native module. A simulated tool with no fake asks Ratel's simulator only in Ratel's run container (`RATEL_SECRET_NAMES` defined and `RATEL_BASE_URL` set), and fails with `no_fake` elsewhere, also in a local run with `RATEL_BASE_URL` and `RATEL_API_KEY` set.
+- **`declaredTools` in the run response** of `protocol/sandbox/v1` (additive), as in `@ratel-ai/sdk`.
+
+### Changed
+
+- **`import ratel_ai` loads no native code.** The package root loads each export on first access, so `import ratel_ai`, `ratel_ai.tools` and `ratel_ai.serve` work on an image without the native module. `from ratel_ai import ToolCatalog` works as before.
+- **`ratel_ai.serve` runs every async run on one event loop** that the process keeps, instead of a new loop per request. A run that is cancelled answers 500 `run_failed`.
+- **Structured tool arguments are JSON in the run response and in fixture matching:** a Pydantic model, a dataclass or a date as its JSON, not its Python text.
+
+- **`User-Agent` on each request to Ratel.** The Platform client, the Tool Picker, intent graph sync and the `configure_telemetry` exporters send `ratel-sdk-python/<version> python/<major>.<minor>` (the exporters put it in front of their own token). A request to another host, such as S3, does not carry it.
+
+## [0.15.0] - 2026-11-29
+
+### Added
+
+- **`ratel_ai.serve`: run a Python agent image on Ratel.** `serve(run)` answers the run contract of `protocol/sandbox/v1` (`GET /ratel/health`, `POST /ratel/run`) on `$PORT`, with the same behavior as `@ratel-ai/sdk/serve`. `tool(name, execute=..., fake=...)` applies the mode of each run: `simulated` answers from `fake`, `recorded` from the fixture with the same normalized arguments, `live` from `execute`. The response lists each call with its mode, and the values of the secrets in `$RATEL_SECRET_NAMES` are redacted. `run` can be sync or async. The module uses the standard library only and never loads the native module. See `examples/sandbox-python-agent`.
+
+### Fixed
+
+- **Concurrent saves of a local intent graph file no longer lose updates.** A save now takes a lock file at `<path>.lock` for the revision check and the write. A second writer with an old revision gets `StaleIntentGraphError` and does not overwrite the first write. A save that waits more than 5 seconds for the lock fails with an error that names the lock and its owner. A lock from a crashed process on the same host is removed. This applies to local file storage only: S3 storage does not change. The lock, the revision check and the write run in one worker thread, so a cancelled task does not release the lock during the write.
+
 ## [0.14.0] - 2026-11-26
 
 This is a breaking minor release. It includes all the work of the `0.13.0-rc.*` releases below. `0.13.0` has no GA release: upgrade from `0.12.x` or a `0.13.0-rc.*` straight to `0.14.0`.

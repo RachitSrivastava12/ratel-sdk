@@ -60,6 +60,15 @@ removing** one is breaking and needs a superseding note.
 invocation may produce several events with distinct event ids joined by the envelope's
 `invocation_id`; `trace_id` / `span_id` provide optional observability correlation.
 
+### The commit
+
+| Attribute | Type | On | Contract |
+|---|---|---|---|
+| `vcs.ref.head.revision` | string | the resource (Python `init()`), or every span the processor starts (`RatelSpanProcessor`, TypeScript) | The commit that produced the running code: 7 to 40 lower-case hex characters. Read from the first of `RATEL_COMMIT`, `GITHUB_SHA`, `VERCEL_GIT_COMMIT_SHA`, `RENDER_GIT_COMMIT`, `RAILWAY_GIT_COMMIT_SHA`, `HEROKU_SLUG_COMMIT`, `SOURCE_VERSION` whose value is a sha. With none set, nothing is added. |
+
+The name is OpenTelemetry's VCS attribute, adopted verbatim. Constants: `VCS_REF_HEAD_REVISION` and
+`COMMIT_ENV_VARS` in both helpers. The Ratel Platform links each trace to this commit.
+
 ---
 
 ## Tier 1: the LLM call (`gen_ai.*`)
@@ -242,6 +251,20 @@ per the two-channel table in § Tier 1 content.
 |---|---|
 | `ratel.skill.id` | string |
 
+### `ratel.prompt.read`: one read of a managed prompt (agent config)
+
+Each read of a prompt from the agent config (`prompts.get`) emits this span, as a child of the
+active context, so the trace of the run that read the prompt names the prompt version it used.
+The SDK never writes these attributes on the active span: a run that reads several prompts would
+make them collide there, and a `ratel.*` attribute opts a host span into the export to Ratel.
+The span never holds the prompt text or the variables.
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `ratel.prompt.name` | string | the name asked for |
+| `ratel.prompt.version` | string | the published version as a decimal string; absent for a fallback |
+| `ratel.prompt.source` | string | `platform \| fallback` |
+
 ### `ratel.upstream.register`: upstream-MCP ingest (`upstream_register`)
 
 | Attribute | Type | Notes |
@@ -273,6 +296,12 @@ definition overrides, it re-emits its unchanged definitions with
 | `ratel.catalog.searchable_description_overridden` | boolean | true when an explicit override supplied the effective text |
 | `ratel.catalog.use_definition_overrides` | boolean | optional; true when the emitting runtime opted into externally-sourced definition overrides |
 | `ratel.catalog.content_hash` | string | lowercase SHA-256 of the canonical complete definition |
+| `gen_ai.agent.name` | string | optional; the agent whose catalog this is, on the definitions that an agent's `serve` / `withRatel` sends (`@ratel-ai/sdk/tools`, `ratel_ai.tools`). Not part of the content hash |
+
+The catalog of an agent (`sendAgentCatalog` of `@ratel-ai/sdk/tools`, `send_agent_catalog` of
+`ratel_ai.tools`) uses the same event without the experimental gate and without a content mode: a
+tool definition is code, not conversation. It sends the agent's whole catalog when the catalog's
+hash changes, and each event carries `gen_ai.agent.name`.
 
 The hash input includes kind, identity, authored fields, tags, nullable schemas, effective
 searchable description, and the override flag. RFC 8785 JSON Canonicalization Scheme bytes are
@@ -370,6 +399,28 @@ The legacy schema's abuse/`int4` bounds (about 2 MB per text field, about 20 MB 
 at most 10k messages, at most 2k tool defs, cache <= input, reasoning <= output) are **enforced at ingest**
 (Ratel Cloud), not re-implemented in the helpers. They are recorded here so the mapping is complete; a helper
 does not reject an oversized span, the ingest endpoint does.
+
+## Client identification: `User-Agent` (normative for the Ratel clients)
+
+Each request that a Ratel client sends to a Ratel API names the client and its version, so the
+server knows which versions are in use before a change of a hosted API (ADR 0014 of
+`ratel-ai/ratel`). The value is `ratel-<client>/<version>`, then the runtime:
+
+| Client | `User-Agent` |
+|---|---|
+| CLI (`@ratel-ai/cli`) | `ratel-cli/<version> node/<major>` |
+| TypeScript SDK (`@ratel-ai/sdk`) | `ratel-sdk-ts/<version> node/<major>` |
+| Python SDK (`ratel-ai`) | `ratel-sdk-python/<version> python/<major>.<minor>` |
+
+- `<version>` is the version of the package manifest (`package.json`, `pyproject.toml`), read at run
+  time, so a release cannot forget it.
+- Only requests under the Ratel base URL (`RATEL_BASE_URL`) carry it. A request to another host (a
+  presigned storage address, S3, a model provider) does not.
+- A `User-Agent` that the caller set wins.
+- **Trace export.** The OTLP exporters that the SDKs build (`ratelTraceExporter`, the Ratel log
+  exporter, `configure_telemetry`) put the product token in front of the exporter's own token:
+  `ratel-sdk-ts/0.15.0 node/24 OTel-OTLP-Exporter-JavaScript/0.221.0`. An exporter that the customer
+  builds keeps its own `User-Agent`: the SDK does not change it.
 
 ---
 

@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Added
+
+- `serve(agent, { fakes })`: the entry point of the agent's image for Ratel's evals. It takes a Mastra `Agent`, and applies each run's tool modes (`simulated`, `recorded`, `live`) and tool descriptions on a copy of the agent.
+- `fake(tool, fn)`: a fake for mode `simulated`, typed from the Mastra tool; `fake("name", fn)` for a tool by its name.
+- `withRatel(agent)`: a copy of the agent whose tools are in its Ratel catalog, for production.
+
+### Changed
+
+- The package root loads no native code: it reads the capability ids from `@ratel-ai/sdk/tools`.
+- The published `@ratel-ai/sdk` peer is now `>=0.17.0 <1.0.0`: 0.17.0 is the first SDK with `@ratel-ai/sdk/tools`, which `serve`, `withRatel` and `fake` use.
+
 ## [0.5.0-rc.2] - 2026-11-22
 
 ### Changed

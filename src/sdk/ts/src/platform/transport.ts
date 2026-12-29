@@ -1,7 +1,7 @@
 import { type PlatformConfig, resolvePlatformConfig } from "./config.js";
 import { errorFromResponse, PlatformError } from "./errors.js";
 
-export { DEFAULT_BASE_URL, DEFAULT_TIMEOUT_MS } from "./config.js";
+export { DEFAULT_TIMEOUT_MS } from "./config.js";
 
 /** A structured request/response/error event emitted for logging. The auth
  * header is never included. `path` includes the query string; `body` is the
@@ -141,6 +141,7 @@ export class Transport {
     const startedAt = Date.now();
 
     let response: Response;
+    let text: string;
     try {
       response = await this.fetchImpl(url, {
         method,
@@ -148,6 +149,8 @@ export class Transport {
         body: bodyInit,
         signal: AbortSignal.timeout(opts.timeoutMs ?? this.timeoutMs),
       });
+      // The body streams after the headers, so a reset or timeout can still fail here.
+      text = await response.text();
     } catch (err) {
       const message = errorMessage(err);
       this.log?.({
@@ -165,7 +168,6 @@ export class Transport {
     }
 
     let json: unknown = null;
-    const text = await response.text();
     if (text.length > 0) {
       try {
         json = JSON.parse(text);

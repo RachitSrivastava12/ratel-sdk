@@ -6,6 +6,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Each prompt read records the prompt version it served.** `prompts.get` emits a `ratel.prompt.read` span, as a child of the active span, with `ratel.prompt.name`, `ratel.prompt.version` (the published version as a string; absent for a fallback) and `ratel.prompt.source` (`platform` or `fallback`). Ratel Platform reads them to know the prompt version of each run. The span never holds the prompt text or the variables, and the SDK never changes the active span.
+  With an older `@ratel-ai/telemetry`, the SDK uses the same names.
+
+## [0.17.0] - 2026-12-09
+
+### Added
+
+- **Prompts and models from the Ratel Platform (experimental).** `ratel({ platform: { experimentalAgentConfig: true } })` fetches the prompts and models that the project publishes in the Catalog (`GET /v1/agent-config`, contract `protocol/agent-config/v1`) at start, then checks for a change with `If-None-Match` every 5 minutes (`pollIntervalMs`). `r.platform.experimentalAgentConfig.prompts.get(name, { variables, fallback })` and `.models.get(name, { fallback })` read the local copy synchronously and fall back to your values when the platform is unreachable or the item is not published. A failed check keeps the last good copy; a `404` (feature off for the project) serves the fallbacks. `AgentConfigClient` (`platform.agentConfig.get({ ifNoneMatch })`), `experimentalCreateAgentConfig` and `AgentConfigNotFoundError` are exported from `@ratel-ai/sdk/platform`, and `MockPlatform` serves the endpoint (`seedPrompt`, `seedModel`, `agentConfigEnabled`).
+- **`@ratel-ai/sdk/tools`: tools wrapped outside a run are in the run's catalog, and streaming tools stream.** `sendToolCatalogs(agent?)` sends the catalogs of the tools that `ratelTools` wrapped outside a run; `agentRun` calls it when each run starts. A run that sets a description for one of those tools, which the model did not see, fails with `override_unsupported`. `refuseOutsideDescriptions(agent?)` fails such a run before the agent runs. A wrapped tool returns what the real tool returns outside a run, and a live `async *execute` passes each value on.
+- **`@ratel-ai/sdk/tools`: the core of the framework adapters' `serve(agent, { fakes })`, `withRatel(agent)` and `fake(tool, fn)`.** `ratelTools(tools, adapter, { agent, fakes })` wraps an agent's tools with the modes of each run (`simulated`, `recorded`, `live`) and the description overrides of a run (`tools.<name>.description`; a mapping that cannot apply one fails with `override_unsupported`). `agentRun` and `serveAgent` give the run function of an agent, `sendAgentCatalog` sends the agent's catalog as `ratel.catalog.definition` events at its first run, and `fakeFor` types an adapter's `fake(tool, fn)` from its framework's tools. The subpath never loads the native addon. A simulated tool with no fake asks Ratel's simulator only in Ratel's run container (`RATEL_SECRET_NAMES` defined and `RATEL_BASE_URL` set), and fails with `no_fake` elsewhere, also in a local run with `RATEL_BASE_URL` and `RATEL_API_KEY` set.
+- **`recordToolCall({ name, args, mode, result })` in `@ratel-ai/sdk/serve`**: adds a tool call to the run response, for an adapter whose tools run outside the process (eve runs them in its own server). `run` also gets the `fixtures` of the request.
+- **`declaredTools` in the run response** of `protocol/sandbox/v1` (additive): the definition of each tool of the agent, for the run's catalog.
+
+## [0.16.0] - 2026-12-07
+
+### Breaking changes
+
+- **No default Ratel address.** The SDK no longer falls back to `https://app.ratel.sh/api/v1`. The address is `baseUrl` (the option wins), then `RATEL_BASE_URL`. With neither set, `resolvePlatformConfig()` throws a `PlatformError` with code `config` that names `RATEL_BASE_URL`, and nothing is sent. `ratel({ platform })` throws at construction, and so do `RatelPlatformClient`, `attach()`, the publishers and intent graph sync. The OTLP resolvers throw only when no `endpoint` and no `RATEL_OTLP_ENDPOINT` / `RATEL_OTLP_LOGS_ENDPOINT` is set either. `attachIntentGraphSync` with an explicit `endpoint` needs no address. To keep the old behaviour, set `RATEL_BASE_URL=https://app.ratel.sh/api/v1`.
+- **`DEFAULT_BASE_URL` is removed** from `@ratel-ai/sdk/platform`.
+
+### Added
+
+- **`resolveApiKey(options, env)`** in `@ratel-ai/sdk/platform`: the `apiKey` option, then `RATEL_API_KEY`. Unlike `resolvePlatformConfig`, it needs no address.
+- **`User-Agent` on each request to Ratel.** The Platform clients, the Tool Picker, the publishers, intent graph sync and the OTLP exporters send `ratel-sdk-ts/<version> node/<major>` to the Ratel base URL (the exporters put it in front of their own token). A request to another host does not carry it. `PlatformConfig.userAgent` sets another value.
+- **`RatelSpanProcessor` stamps the running commit on each span as `vcs.ref.head.revision`.** It reads the first of `RATEL_COMMIT`, `GITHUB_SHA`, `VERCEL_GIT_COMMIT_SHA`, `RENDER_GIT_COMMIT`, `RAILWAY_GIT_COMMIT_SHA`, `HEROKU_SLUG_COMMIT` and `SOURCE_VERSION` that holds 7 to 40 hex characters. With none set, nothing new is sent. `commitFromEnv()` is exported from `@ratel-ai/sdk/otel`.
+
+## [0.15.0] - 2026-11-29
+
+### Added
+
+- **`@ratel-ai/sdk/serve` (experimental).** `serve(run)` makes the Docker image of an agent answer the Ratel run contract `protocol/sandbox/v1`: `GET /ratel/health` and `POST /ratel/run` on `$PORT`. `tool(name, {execute, fake})` applies the tool mode of each run (`simulated`, `recorded`, `live`) and records each call. The subpath uses Node built-ins only and never loads the native addon.
+- **`PlatformError.body`.** A `PlatformError` from a refused request now has the parsed JSON body of the response in `body`, or `null` when there is none.
+
+### Fixed
+
+- **Concurrent saves of a local intent graph file no longer lose updates.** A save now takes a lock file at `<path>.lock` for the revision check and the write. A second writer with an old revision gets `StaleIntentGraphError` and does not overwrite the first write. A save that waits more than 5 seconds for the lock fails with an error that names the lock and its owner. A lock from a crashed process on the same host is removed. This applies to local file storage only: S3 storage does not change.
+
 ### Documentation
 
 - The source of the deprecated `@ratel-ai/cloud-sdk` is removed from the repository. The README keeps a migration table from `@ratel-ai/cloud-sdk` to `@ratel-ai/sdk`.

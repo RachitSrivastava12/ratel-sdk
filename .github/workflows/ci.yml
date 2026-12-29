@@ -350,8 +350,10 @@ jobs:
           uv venv --python 3.11 .venv
           # opentelemetry-sdk lets the OTel emission tests run rather than skip. The base
           # SDK carries only the OTel-free vocabulary; the SDK/exporter remains optional.
+          # Pinned to the range of ratel-ai-telemetry[otlp]: 1.46 removed
+          # opentelemetry._logs._internal, which the test fixtures and otlp.py use.
           uv pip install --python .venv maturin pytest pytest-asyncio ruff mypy \
-            mcp opentelemetry-sdk -e ../../telemetry/python
+            mcp 'opentelemetry-sdk>=1.41.0,<1.42' -e ../../telemetry/python
       - name: Build native extension
         run: .venv/bin/maturin develop
       - name: Lint
@@ -399,6 +401,53 @@ jobs:
         run: uv sync --python 3.11
       - name: Test the example wiring
         working-directory: examples/pydantic-ai
+        run: uv run pytest
+
+  # The Python framework adapters: every src/adapters/py-* package, found by glob, so a new
+  # adapter needs no edit here. Each package is a uv project on the SDK of this repository
+  # ([tool.uv.sources] in its pyproject), with ruff, mypy and pytest in its dev group, and its
+  # [tool.mypy] files say what mypy checks.
+  py-adapters-list:
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: |
+          packages=$(find src/adapters -mindepth 1 -maxdepth 1 -type d -name 'py-*' -printf '%f\n' \
+            | sort | jq -R . | jq -cs .)
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+  py-adapters:
+    name: py-adapters (${{ matrix.package }})
+    needs: py-adapters-list
+    if: needs.py-adapters-list.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.py-adapters-list.outputs.packages) }}
+    defaults:
+      run:
+        working-directory: src/adapters/${{ matrix.package }}
+    env:
+      # uv builds the local SDK through maturin's PEP 517 backend: a debug build, as the
+      # python job's `maturin develop`, instead of the release profile (LTO).
+      MATURIN_PEP517_ARGS: --profile dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # The SDK's native crate is a member of the root Cargo workspace: it builds in ./target.
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v5
+      - name: Install the local SDK, the adapter and its dev group
+        run: uv sync --python 3.11
+      - name: Lint
+        run: uv run ruff check .
+      - name: Typecheck
+        run: uv run mypy
+      - name: Test
         run: uv run pytest
 
   # The rankers plugin's PyPI package (ADR-0028): a pyo3 build of the rankers
@@ -501,6 +550,12 @@ jobs:
         run: node protocol/v1/conformance/verify.mjs
       - name: Verify v2 conformance vectors
         run: node protocol/v2/conformance/verify.mjs
+      - name: Verify sandbox/v1 conformance vectors
+        run: node protocol/sandbox/v1/verify.mjs
+      - name: Verify evals/v1 conformance vectors
+        run: node protocol/evals/v1/verify.mjs
+      - name: Verify agent-config/v1 conformance vectors
+        run: node protocol/agent-config/v1/conformance/verify.mjs
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -526,7 +581,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [dependency-scan, rust, sdk, sdk-linux-glibc-build, sdk-linux-glibc, ai-sdk-compat, python, rankers-python, rankers-ts-publish-build, telemetry, protocol, secret-scan]
+    needs: [dependency-scan, rust, sdk, sdk-linux-glibc-build, sdk-linux-glibc, ai-sdk-compat, python, py-adapters-list, py-adapters, rankers-python, rankers-ts-publish-build, telemetry, protocol, secret-scan]
     if: always()
     runs-on: ubuntu-latest
     steps:

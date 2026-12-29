@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ratel.sh/protocol/evals/v1/start-experiment.request.schema.json",
+  "title": "The request to start an experiment",
+  "description": "The body of POST {RATEL_BASE_URL}/evals/experiments.",
+  "type": "object",
+  "required": ["sandboxVersion"],
+  "properties": {
+    "sandboxVersion": {
+      "anyOf": [{ "const": "latest" }, { "type": "string", "minLength": 1 }],
+      "description": "The id of an image version (protocol/sandbox/v1 version), or the newest ready version of the sandbox of the run."
+    },
+    "sandbox": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "The sandbox of the run: the name of its ratel.yaml. Absent: the sandbox of the evals named, else of the newest ready version."
+    },
+    "trials": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "The trials for each case. Absent: the trials of each eval (3 unless the eval sets another)."
+    },
+    "params": {
+      "type": "object",
+      "description": "The parameter values that each run gets: a flat object of the parameters that ratel.yaml declares.",
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Run only the cases with this label."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "The name of the experiment."
+    },
+    "evals": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "description": "The names of the evals to run, from 1 to 100. Absent: the suite, each eval of the sandbox. An unknown name is refused with not_found (404)."
+    }
+  }
+}

@@ -41,6 +41,27 @@ export const CAPTURE_CONTENT_ENV = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_C
  */
 export const EXPERIMENTAL_CATALOG_DEFINITIONS_ENV = "RATEL_EXPERIMENTAL_CATALOG_DEFINITIONS";
 
+/**
+ * OpenTelemetry's VCS attribute: the commit that produced the running code
+ * (CONVENTIONS.md § The commit). Ratel links each trace to it.
+ */
+export const VCS_REF_HEAD_REVISION = "vcs.ref.head.revision";
+
+/**
+ * The environment variables that name the running commit, in priority order: Ratel's own, then
+ * GitHub Actions, Vercel, Render, Railway, Heroku dynos and Heroku builds. Only 7 to 40
+ * hex characters count; a variable with any other value is skipped.
+ */
+export const COMMIT_ENV_VARS = [
+  "RATEL_COMMIT",
+  "GITHUB_SHA",
+  "VERCEL_GIT_COMMIT_SHA",
+  "RENDER_GIT_COMMIT",
+  "RAILWAY_GIT_COMMIT_SHA",
+  "HEROKU_SLUG_COMMIT",
+  "SOURCE_VERSION",
+] as const;
+
 // ---------------------------------------------------------------------------
 // Span names (CONVENTIONS.md, Tier 2)
 // ---------------------------------------------------------------------------
@@ -68,6 +89,8 @@ export const RATEL_UPSTREAM_REGISTER = "ratel.upstream.register";
 
 /** `ratel.auth.flow` — MCP auth flow. */
 export const RATEL_AUTH_FLOW = "ratel.auth.flow";
+/** `ratel.prompt.read` — one read of a managed prompt (agent config). */
+export const RATEL_PROMPT_READ = "ratel.prompt.read";
 
 // ---------------------------------------------------------------------------
 // EventRecord names (CONVENTIONS.md)
@@ -173,6 +196,12 @@ export const RATEL_SKILL_ID = "ratel.skill.id";
 
 /** `ratel.auth.outcome` — `ok` / `refreshed` / `needs_auth` / `failed` (see {@link AuthOutcome}). */
 export const RATEL_AUTH_OUTCOME = "ratel.auth.outcome";
+/** `ratel.prompt.name` — the managed prompt read, on the `ratel.prompt.read` span. */
+export const RATEL_PROMPT_NAME = "ratel.prompt.name";
+/** `ratel.prompt.version` — the published version served, as a decimal string; absent for a fallback. */
+export const RATEL_PROMPT_VERSION = "ratel.prompt.version";
+/** `ratel.prompt.source` — `platform` (the published copy) or `fallback` (the caller's text). */
+export const RATEL_PROMPT_SOURCE = "ratel.prompt.source";
 
 /** `ratel.experiment.id` — configured experiment id. */
 export const RATEL_EXPERIMENT_ID = "ratel.experiment.id";

@@ -1,7 +1,7 @@
 {
   "name": "@ratel-ai/sdk",
-  "version": "0.14.0",
-  "description": "TypeScript SDK for the Ratel Platform: runtime context for AI agents (BM25 tool retrieval, MCP ingestion, framework-neutral capability tools), plus sync and self-improvement through the platform.",
+  "version": "0.17.0",
+  "description": "TypeScript SDK for the Ratel Platform: runtime context for AI agents (BM25 tool retrieval, MCP ingestion, framework-neutral capability tools), plus sync and continuous improvement through the platform.",
   "private": false,
   "type": "module",
   "main": "./dist/index.js",
@@ -26,6 +26,14 @@
     "./otel": {
       "types": "./dist/platform/otel/index.d.ts",
       "default": "./dist/platform/otel/index.js"
+    },
+    "./serve": {
+      "types": "./dist/serve/index.d.ts",
+      "default": "./dist/serve/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "default": "./dist/tools/index.js"
     },
     "./package.json": "./package.json"
   },

@@ -15,6 +15,7 @@ self-hosted). The platform (console and API) lives in [ratel-ai/ratel](https://g
 | `@ratel-ai/sdk` | npm | `src/sdk/ts` |
 | `@ratel-ai/vercel-ai-sdk` | npm | `src/adapters/ts-vercel-ai-sdk` |
 | `@ratel-ai/mastra` | npm | `src/adapters/ts-mastra` |
+| `@ratel-ai/claude-agent-sdk` | npm | `src/adapters/ts-claude-agent-sdk` |
 | `@ratel-ai/telemetry` | npm | `src/telemetry/ts` |
 | `@ratel-ai/rankers-plugin` | npm | `src/rankers/ts` |
 | `ratel-ai` | PyPI | `src/sdk/python` |
@@ -47,4 +48,4 @@ PR titles are conventional commits: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-See `LICENSE.md` and `LICENSE-APACHE`.
+MIT. See [`LICENSE.md`](LICENSE.md) and [`NOTICE`](NOTICE).

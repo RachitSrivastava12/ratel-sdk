@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AuthOutcome,
   CAPTURE_CONTENT_ENV,
+  COMMIT_ENV_VARS,
   EXECUTE_TOOL,
   EXPERIMENTAL_CATALOG_DEFINITIONS_ENV,
   ExperimentArmOutcome,
@@ -85,6 +86,10 @@ import {
   RATEL_EXPERIMENT_UNIT,
   RATEL_EXPERIMENT_UNIT_BAGGAGE_KEY,
   RATEL_ORIGIN,
+  RATEL_PROMPT_NAME,
+  RATEL_PROMPT_READ,
+  RATEL_PROMPT_SOURCE,
+  RATEL_PROMPT_VERSION,
   RATEL_SEARCH,
   RATEL_SEARCH_HIT_COUNT,
   RATEL_SEARCH_QUERY,
@@ -101,6 +106,7 @@ import {
   RATEL_UPSTREAM_TRANSPORT,
   SEMCONV_VERSION,
   SearchTarget,
+  VCS_REF_HEAD_REVISION,
 } from "./index.js";
 
 describe("ratel telemetry vocabulary", () => {
@@ -111,6 +117,19 @@ describe("ratel telemetry vocabulary", () => {
   it("gates content capture on the ecosystem instrumentation env var", () => {
     expect(CAPTURE_CONTENT_ENV).toBe("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT");
     expect(EXPERIMENTAL_CATALOG_DEFINITIONS_ENV).toBe("RATEL_EXPERIMENTAL_CATALOG_DEFINITIONS");
+  });
+
+  it("pins the commit attribute and its environment variables, in order", () => {
+    expect(VCS_REF_HEAD_REVISION).toBe("vcs.ref.head.revision");
+    expect([...COMMIT_ENV_VARS]).toEqual([
+      "RATEL_COMMIT",
+      "GITHUB_SHA",
+      "VERCEL_GIT_COMMIT_SHA",
+      "RENDER_GIT_COMMIT",
+      "RAILWAY_GIT_COMMIT_SHA",
+      "HEROKU_SLUG_COMMIT",
+      "SOURCE_VERSION",
+    ]);
   });
 
   it("exports no exporter configuration: the host resolves its own endpoint and auth", async () => {
@@ -133,6 +152,7 @@ describe("ratel telemetry vocabulary", () => {
     expect(RATEL_SKILL_LOAD).toBe("ratel.skill.load");
     expect(RATEL_UPSTREAM_REGISTER).toBe("ratel.upstream.register");
     expect(RATEL_AUTH_FLOW).toBe("ratel.auth.flow");
+    expect(RATEL_PROMPT_READ).toBe("ratel.prompt.read");
   });
 
   it("names the EventRecords per the pin", () => {
@@ -196,6 +216,9 @@ describe("ratel telemetry vocabulary", () => {
     expect(RATEL_UPSTREAM_TOOL_COUNT).toBe("ratel.upstream.tool_count");
     expect(RATEL_SKILL_ID).toBe("ratel.skill.id");
     expect(RATEL_AUTH_OUTCOME).toBe("ratel.auth.outcome");
+    expect(RATEL_PROMPT_NAME).toBe("ratel.prompt.name");
+    expect(RATEL_PROMPT_VERSION).toBe("ratel.prompt.version");
+    expect(RATEL_PROMPT_SOURCE).toBe("ratel.prompt.source");
     expect(RATEL_EXPERIMENT_ID).toBe("ratel.experiment.id");
     expect(RATEL_EXPERIMENT_SELECTION_ID).toBe("ratel.experiment.selection_id");
     expect(RATEL_EXPERIMENT_ARM).toBe("ratel.experiment.arm");
@@ -286,6 +309,9 @@ describe("ratel telemetry vocabulary", () => {
       RATEL_UPSTREAM_TOOL_COUNT,
       RATEL_SKILL_ID,
       RATEL_AUTH_OUTCOME,
+      RATEL_PROMPT_NAME,
+      RATEL_PROMPT_VERSION,
+      RATEL_PROMPT_SOURCE,
       RATEL_EXPERIMENT_ID,
       RATEL_EXPERIMENT_SELECTION_ID,
       RATEL_EXPERIMENT_ARM,
@@ -347,6 +373,9 @@ describe("ratel telemetry vocabulary", () => {
       RATEL_UPSTREAM_TOOL_COUNT,
       RATEL_SKILL_ID,
       RATEL_AUTH_OUTCOME,
+      RATEL_PROMPT_NAME,
+      RATEL_PROMPT_VERSION,
+      RATEL_PROMPT_SOURCE,
       RATEL_EXPERIMENT_ID,
       RATEL_EXPERIMENT_SELECTION_ID,
       RATEL_EXPERIMENT_ARM,

@@ -1069,3 +1069,30 @@ async def test_configure_telemetry_export_all_spans_forwards_everything(
         assert capturing_init["span_filter"] is None
     finally:
         handle.shutdown()
+
+
+def test_configure_telemetry_names_the_sdk_in_front_of_the_otel_exporter_user_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ratel_ai.platform.user_agent import sdk_user_agent
+
+    seen: list[Any] = []
+
+    def _init(**kwargs: Any) -> _FakeProvider:
+        seen.append(kwargs.get("headers"))
+        return _FakeProvider()
+
+    monkeypatch.setattr("ratel_ai_telemetry.otlp.init", _init)
+    configure_telemetry(headers={"x-extra": "1"}).shutdown()
+    configure_telemetry(headers={"User-Agent": "mine/1"}).shutdown()
+
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        exporter = version("opentelemetry-exporter-otlp-proto-http")
+        exporter_token = f" OTel-OTLP-Exporter-Python/{exporter}"
+    except PackageNotFoundError:
+        exporter_token = ""
+    assert seen[0]["User-Agent"] == f"{sdk_user_agent()}{exporter_token}"
+    assert seen[0]["x-extra"] == "1"
+    assert seen[1] == {"User-Agent": "mine/1"}

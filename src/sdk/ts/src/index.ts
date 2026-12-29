@@ -1,5 +1,5 @@
 /**
- * `@ratel-ai/sdk` — TypeScript SDK for Ratel, the context engineering platform
+ * `@ratel-ai/sdk` — TypeScript SDK for Ratel, the continuous improvement platform
  * for AI agents. In-process, no infra: a native (Rust) BM25/semantic/hybrid
  * index behind {@link ToolCatalog} and {@link SkillCatalog}, MCP ingestion via
  * {@link registerMcpServer}, and the framework-neutral capability tools
@@ -133,6 +133,25 @@ export type {
   RatelPlatformIntentGraphOptions,
   RatelPlatformRuntime,
 } from "./platform/ratel-platform.js";
+// ⚠️ Experimental: the published prompts and models of `r.platform.experimentalAgentConfig`.
+export type {
+  ExperimentalAgentConfig,
+  ExperimentalAgentConfigOptions,
+  ExperimentalAgentConfigSource,
+  ExperimentalAgentConfigStatus,
+  ExperimentalModel,
+  ExperimentalModelFallback,
+  ExperimentalModelGetOptions,
+  ExperimentalModels,
+  ExperimentalPrompt,
+  ExperimentalPromptGetOptions,
+  ExperimentalPrompts,
+} from "./platform/runtime/agent-config.js";
+export type {
+  AgentConfigModel,
+  AgentConfigPrompt,
+  AgentConfigSettingValue,
+} from "./platform/types.js";
 // The framework-adapter SPI and factory (ADR-0013): `ratel(config).adaptTo(adapter)`.
 export type {
   AdaptedBase,
